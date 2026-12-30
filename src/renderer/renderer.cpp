@@ -1,5 +1,8 @@
 #include "../includes.hpp"
 #include "../ui/game_ui.hpp"
+#ifdef GEODE_IS_IOS
+#include "../hacks/clickbot.hpp"
+#endif
 #include "../utils/subprocess.hpp"
 
 #include <Geode/modify/FMODAudioEngine.hpp>
@@ -89,6 +92,30 @@ class $modify(FMODAudioEngine) {
 };
 
 class $modify(GJBaseGameLayer) {
+#ifdef GEODE_IS_IOS
+    void handleButton(bool hold, int button, bool player2) {
+        GJBaseGameLayer::handleButton(hold, button, player2);
+
+        auto& g = Global::get();
+        auto& r = g.renderer;
+        PlayLayer* pl = PlayLayer::get();
+        if (!r.recording || !pl || pl->m_isPaused || g.state != state::playing) return;
+        if (button < 1 || button > 3 || (!hold && g.clickbotOnlyHolding)) return;
+
+        std::string id = std::string(hold ? "hold_" : "release_") + buttonInts.at(button);
+        ClickSetting settings = matjson::Serialize<ClickSetting>::from_json(g.mod->getSavedValue<matjson::Value>(id));
+        float gain = (settings.volume / 100.f) * (g.mod->getSavedValue<int64_t>("clickbot_volume") / 100.f);
+        if (settings.disabled || gain <= 0.f) return;
+
+        // Vị trí trong video, không phải thời gian thực
+        double time = 0.0;
+        if (r.iosLastTime >= 0.0)
+            time = r.iosVideoTime - 1.0 / r.fps + (pl->m_gameState.m_levelTime - r.iosLastTime);
+
+        r.iosClicks.push_back({ time, settings.path.string(), gain });
+    }
+#endif
+
     void update(float dt) {
         GJBaseGameLayer::update(dt);
         auto& g = Global::get();
@@ -130,6 +157,20 @@ class $modify(CCScheduler) {
         float newDt = 1.f / Global::getTPS();
 
         auto startTime = std::chrono::high_resolution_clock::now();
+
+#ifdef GEODE_IS_IOS
+        // Chạy nhiều tick nhất có thể trong mỗi khung màn hình
+        PlayLayer* pl = PlayLayer::get();
+        if (!pl || pl->m_isPaused) CCScheduler::update(dt);
+        else do {
+            CCScheduler::update(newDt);
+            pl = PlayLayer::get();
+        } while (r.recording && pl && !pl->m_isPaused
+            && std::chrono::high_resolution_clock::now() - startTime < 30ms);
+
+        r.changeRes(true);
+        return;
+#endif
         int mult = static_cast<int>((dt + leftOver) / newDt);
 
         for (int i = 0; i < mult; ++i) {
@@ -311,6 +352,7 @@ void Renderer::start() {
     iosLastTime = -1.0;
     iosVideoTime = 0.0;
     iosFrameCount = 0;
+    iosClicks.clear();
 #endif
     renderer.begin();
     changeRes(false);
@@ -396,13 +438,17 @@ void Renderer::start() {
                 return;
             }
 
-            if ((Mod::get()->getSavedValue<bool>("render_only_song") || Mod::get()->getSavedValue<bool>("render_record_audio"))
-                    && musicVolume > 0.f) {
-                auto audioError = IOSRecorder::addSong(path, songFile, songOffset, musicVolume);
+            // Chỉ thêm tiếng click của replay, không có nhạc hay SFX
+            if (!iosClicks.empty()) {
+                std::string wav = path + ".clicks.wav";
+                auto audioError = IOSRecorder::mixClicks(wav, iosClicks, static_cast<double>(iosFrameCount) / fps);
+                if (audioError.empty()) audioError = IOSRecorder::addSong(path, wav, 0.0, 1.f);
+                std::error_code ec;
+                std::filesystem::remove(wav, ec);
                 if (!audioError.empty()) {
-                    log::warn("iOS render audio: {}", audioError);
+                    log::warn("iOS click audio: {}", audioError);
                     Loader::get()->queueInMainThread([audioError] {
-                        FLAlertLayer::create("Saved Without Audio", audioError.c_str(), "Ok")->show();
+                        FLAlertLayer::create("Saved Without Clicks", audioError.c_str(), "Ok")->show();
                     });
                 }
             }
@@ -831,7 +877,11 @@ void Renderer::handleRecording(PlayLayer* pl, int frame) {
 
         float dt = 1.f / static_cast<double>(fps);
         if (pl->m_hasCompletedLevel) {
+#ifdef GEODE_IS_IOS
+            timeAfter += 1.f / Global::getTPS();
+#else
             timeAfter += dt;
+#endif
             levelFinished = true;
         }
 

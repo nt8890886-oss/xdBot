@@ -12,7 +12,7 @@ $execute {
     }
 
     if (!g.mod->setSavedValue("clickbot_defaults4", true)) {
-        std::filesystem::path dir = g.mod->getResourcesDir();
+        std::filesystem::path dir = std::filesystem::path((g.mod->getResourcesDir()).string());
         ClickSetting setts;
 
         for (const auto& str : buttonNames) {

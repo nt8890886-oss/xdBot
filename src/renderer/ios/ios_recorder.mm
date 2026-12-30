@@ -238,3 +238,83 @@ std::string IOSRecorder::addSong(std::string const& video, std::string const& so
         return "";
     }
 }
+
+#include <algorithm>
+#include <cstdio>
+#include <map>
+
+// Đọc một tệp âm thanh thành PCM stereo 44,1 kHz
+static std::string loadSound(std::string const& path, std::vector<float>& out) {
+    NSError* error = nil;
+    NSURL* url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path.c_str()]];
+    AVAudioFile* file = [[AVAudioFile alloc] initForReading:url error:&error];
+    if (!file) return describe(@"Cannot read click sound", error);
+
+    AVAudioPCMBuffer* input = [[AVAudioPCMBuffer alloc] initWithPCMFormat:file.processingFormat
+        frameCapacity:(AVAudioFrameCount)file.length];
+    if (!input || ![file readIntoBuffer:input error:&error]) return describe(@"Cannot decode click sound", error);
+
+    AVAudioFormat* format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:44100 channels:2];
+    AVAudioConverter* converter = [[AVAudioConverter alloc] initFromFormat:file.processingFormat toFormat:format];
+    AVAudioFrameCount capacity = (AVAudioFrameCount)(file.length * 44100.0 / file.processingFormat.sampleRate) + 4096;
+    AVAudioPCMBuffer* result = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:capacity];
+    if (!converter || !result) return "Cannot convert click sound";
+
+    __block BOOL sent = NO;
+    AVAudioConverterOutputStatus status = [converter convertToBuffer:result error:&error
+        withInputFromBlock:^AVAudioBuffer*(AVAudioPacketCount, AVAudioConverterInputStatus* state) {
+            if (sent) {
+                *state = AVAudioConverterInputStatus_EndOfStream;
+                return nil;
+            }
+            sent = YES;
+            *state = AVAudioConverterInputStatus_HaveData;
+            return input;
+        }];
+    if (status == AVAudioConverterOutputStatus_Error) return describe(@"Cannot convert click sound", error);
+
+    out.resize(static_cast<size_t>(result.frameLength) * 2);
+    for (AVAudioFrameCount i = 0; i < result.frameLength; ++i) {
+        out[i * 2] = result.floatChannelData[0][i];
+        out[i * 2 + 1] = result.floatChannelData[1][i];
+    }
+    return "";
+}
+
+std::string IOSRecorder::mixClicks(std::string const& wav, std::vector<IOSClick> const& clicks, double duration) {
+    @autoreleasepool {
+        size_t total = static_cast<size_t>(duration * 44100.0);
+        if (!total) return "Video is empty";
+        std::vector<float> mix(total * 2, 0.f);
+        std::map<std::string, std::vector<float>> sounds;
+
+        for (auto const& click : clicks) {
+            auto& sound = sounds[click.path];
+            if (sound.empty()) {
+                auto error = loadSound(click.path, sound);
+                if (!error.empty()) return error;
+            }
+            size_t start = static_cast<size_t>(std::max(0.0, click.time) * 44100.0) * 2;
+            for (size_t i = 0; i < sound.size() && start + i < mix.size(); ++i)
+                mix[start + i] += sound[i] * click.gain;
+        }
+
+        FILE* f = std::fopen(wav.c_str(), "wb");
+        if (!f) return "Cannot create click track";
+
+        uint32_t dataSize = static_cast<uint32_t>(mix.size() * 2);
+        auto u32 = [f](uint32_t v) { std::fwrite(&v, 4, 1, f); };
+        auto u16 = [f](uint16_t v) { std::fwrite(&v, 2, 1, f); };
+        std::fwrite("RIFF", 1, 4, f); u32(36 + dataSize);
+        std::fwrite("WAVEfmt ", 1, 8, f); u32(16);
+        u16(1); u16(2); u32(44100); u32(44100 * 4); u16(4); u16(16);
+        std::fwrite("data", 1, 4, f); u32(dataSize);
+
+        std::vector<int16_t> pcm(mix.size());
+        for (size_t i = 0; i < mix.size(); ++i)
+            pcm[i] = static_cast<int16_t>(std::clamp(mix[i], -1.f, 1.f) * 32767.f);
+        bool ok = std::fwrite(pcm.data(), 2, pcm.size(), f) == pcm.size();
+        ok = std::fclose(f) == 0 && ok;
+        return ok ? "" : "Cannot write click track (storage full?)";
+    }
+}

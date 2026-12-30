@@ -1,5 +1,8 @@
 #include "../includes.hpp"
 #include "ffmpeg/events.hpp"
+#ifdef GEODE_IS_IOS
+#include "ios/ios_recorder.hpp"
+#endif
 
 enum AudioMode {
     Off = 0,
@@ -50,6 +53,9 @@ public:
 
     MyRenderTexture renderer;
     ffmpeg::events::Recorder ffmpeg;
+#ifdef GEODE_IS_IOS
+    IOSRecorder iosRecorder;
+#endif
     std::vector<uint8_t> currentFrame;
     std::mutex lock;
     std::string codec = "", bitrate = "12M", extraArgs = "", videoArgs = "", extraAudioArgs = "", path = "";

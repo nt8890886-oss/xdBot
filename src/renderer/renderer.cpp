@@ -195,7 +195,7 @@ bool Renderer::toggle() {
         }
 
         g.renderer.ffmpegPath = ffmpegPath.string();
-#else
+#elif !defined(GEODE_IS_IOS)
         if (!foundApi) {
             FLAlertLayer::create("Error", "<cl>FFmpeg API</c> not found. Download it to render a level.", "Ok")->show();
             return false;
@@ -243,6 +243,9 @@ void Renderer::start() {
     stopAfter = geode::utils::numFromString<float>(mod->getSavedValue<std::string>("render_seconds_after")).unwrapOr(0.f);
     audioMode = AudioMode::Off;
     std::string extension = mod->getSavedValue<std::string>("render_file_extension");
+#ifdef GEODE_IS_IOS
+    extension = ".mp4";
+#endif
 
     if (mod->getSavedValue<bool>("render_only_song")) audioMode = AudioMode::Song;
     if (mod->getSavedValue<bool>("render_record_audio")) audioMode = AudioMode::Record;
@@ -293,7 +296,11 @@ void Renderer::start() {
     bool fadeOut = pl->m_levelSettings->m_fadeOut;
     int bitrateApi = geode::utils::numFromString<int64_t>(mod->getSavedValue<std::string>("render_bitrate")).unwrapOr(30) * 1000000;
 
+#ifdef GEODE_IS_IOS
+    currentFrame.resize(width * height * 4, 0);
+#else
     currentFrame.resize(width * height * 3, 0);
+#endif
     renderedFrames.clear();
     renderer.begin();
     changeRes(false);
@@ -335,6 +342,60 @@ void Renderer::start() {
 
         if (fadeInVideo)
             fadeArgs = fmt::format(",fade=t=in:st=0:d={}", fadeInTime);
+
+#ifdef GEODE_IS_IOS
+        {
+            std::string error = iosRecorder.init(path, width, height, fps, bitrateApi);
+            bool stopQueued = false;
+
+            // Khi lỗi vẫn tiếp tục nhận (và bỏ) khung hình cho tới khi main thread dừng render,
+            // nếu không captureFrame() sẽ chờ mãi.
+            while (recording || pause || recordingAudio || frameHasData) {
+                if (!error.empty() && !stopQueued) {
+                    stopQueued = true;
+                    Loader::get()->queueInMainThread([] {
+                        auto& r = Global::get().renderer;
+                        if (r.recording) r.stop(Global::getCurrentFrame());
+                    });
+                }
+
+                lock.lock();
+                if (frameHasData) {
+                    const std::vector<uint8_t> frame = currentFrame;
+                    frameHasData = false;
+                    lock.unlock();
+                    if (error.empty()) error = iosRecorder.writeFrame(frame);
+                }
+                else {
+                    lock.unlock();
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+            }
+
+            if (error.empty()) error = iosRecorder.finish();
+
+            if (!error.empty()) {
+                iosRecorder.cancel();
+                std::error_code ec;
+                std::filesystem::remove(path, ec);
+                log::error("iOS render failed: {}", error);
+                Loader::get()->queueInMainThread([error] {
+                    FLAlertLayer::create("Render Error", error.c_str(), "Ok")->show();
+                });
+                return;
+            }
+
+            log::info("Render saved: {}", path);
+            Loader::get()->queueInMainThread([path] {
+                FLAlertLayer::create(nullptr, "Render Saved", path.c_str(), "Ok", nullptr, 380.f)->show();
+                if (!Mod::get()->getSavedValue<bool>("render_hide_endscreen")) return;
+                if (PlayLayer* pl = PlayLayer::get())
+                    if (EndLevelLayer* layer = pl->getChildByType<EndLevelLayer>(0))
+                        layer->setVisible(true);
+            });
+            return;
+        }
+#endif
 
         if (usingApi) {
             auto res = ffmpeg.init(settings);
@@ -622,9 +683,14 @@ void MyRenderTexture::begin() {
 
         texture = new CCTexture2D();
         {
+#ifdef GEODE_IS_IOS
+            std::vector<uint8_t> data(width * height * 4, 0);
+            texture->initWithData(data.data(), kCCTexture2DPixelFormat_RGBA8888, width, height, CCSize(static_cast<float>(width), static_cast<float>(height)));
+#else
             std::unique_ptr<char, void(*)(void*)> data(static_cast<char*>(malloc(width * height * 3)), free);
             memset(data.get(), 0, width * height * 3);
             texture->initWithData(data.get(), kCCTexture2DPixelFormat_RGB888, width, height, CCSize(static_cast<float>(width), static_cast<float>(height)));
+#endif
         }
 
         glGetIntegerv(GL_RENDERBUFFER_BINDING, &old_rbo);
@@ -685,7 +751,11 @@ void MyRenderTexture::capture(std::mutex& lock, std::vector<uint8_t>& data, vola
         glPixelStorei(GL_PACK_ALIGNMENT, 1);
         lock.lock();
         hasData = true;
+#ifdef GEODE_IS_IOS
+        glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, data.data());
+#else
         glReadPixels(0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, data.data());
+#endif
         lock.unlock();
 
         glBindFramebuffer(GL_FRAMEBUFFER, old_fbo);

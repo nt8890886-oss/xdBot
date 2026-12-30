@@ -335,8 +335,8 @@ $execute{
   }
 
   if (!g.mod->setSavedValue("defaults_set_12", true)) {
-    g.mod->setSettingValue<std::filesystem::path>("macros_folder", std::filesystem::path((g.mod->getSaveDir() / "macros").string()));
-    g.mod->setSettingValue<std::filesystem::path>("autosaves_folder", std::filesystem::path((g.mod->getSaveDir() / "autosaves").string()));
+    g.mod->setSettingValue<asp::fs::Path>("macros_folder", g.mod->getSaveDir() / "macros");
+    g.mod->setSettingValue<asp::fs::Path>("autosaves_folder", g.mod->getSaveDir() / "autosaves");
   }
 
   #ifdef GEODE_IS_ANDROID
@@ -378,7 +378,7 @@ $execute{
   }
 
   if (!g.mod->setSavedValue("defaults_set3", true)) {
-    g.mod->setSettingValue<std::filesystem::path>("render_folder", std::filesystem::path((g.mod->getSaveDir() / "renders").string()));
+    g.mod->setSettingValue<asp::fs::Path>("render_folder", g.mod->getSaveDir() / "renders");
     g.mod->setSavedValue("render_file_extension", std::string(".mp4"));
     g.mod->setSavedValue("render_sfx_volume", 1.f);
     g.mod->setSavedValue("render_music_volume", 1.f);
@@ -397,7 +397,7 @@ $execute{
 
     g.mod->setSavedValue("render_codec", std::string("libx264"));
     #ifdef GEODE_IS_WINDOWS
-    g.mod->setSettingValue<std::filesystem::path>("ffmpeg_path", std::filesystem::path((geode::dirs::getGameDir() / "ffmpeg.exe").string()));
+    g.mod->setSettingValue<asp::fs::Path>("ffmpeg_path", geode::dirs::getGameDir() / "ffmpeg.exe");
     #endif
 
     g.mod->setSavedValue("render_record_audio", true);

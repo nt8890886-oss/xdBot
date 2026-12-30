@@ -8,9 +8,13 @@
 #include "hacks/layout_mode.hpp"
 #include "hacks/show_trajectory.hpp"
 
+#ifndef GEODE_IS_IOS
 #include <Geode/modify/CCKeyboardDispatcher.hpp>
+#endif
 #include <Geode/modify/CCTouchDispatcher.hpp>
 
+// iOS: dispatchKeyboardMSG bị inline nên không hook được
+#ifndef GEODE_IS_IOS
 class $modify(CCKeyboardDispatcher) {
   $override
   bool dispatchKeyboardMSG(enumKeyCodes key, bool isKeyDown, bool isKeyRepeat, double timestamp) {
@@ -28,6 +32,7 @@ class $modify(CCKeyboardDispatcher) {
     return CCKeyboardDispatcher::dispatchKeyboardMSG(key, isKeyDown, isKeyRepeat, timestamp);
   }
 };
+#endif
 
 static void onKeybindAction(bool down, const std::string& id) {
   auto& g = Global::get();

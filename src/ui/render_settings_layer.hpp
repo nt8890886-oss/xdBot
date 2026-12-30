@@ -2,7 +2,12 @@
 
 #include "../includes.hpp"
 
-class RenderSettingsLayer : public geode::Popup, public TextInputDelegate {
+#ifndef XD_TEXT_DELEGATE
+#define XD_TEXT_DELEGATE
+struct XdTextDelegate : TextInputDelegate {};
+#endif
+
+class RenderSettingsLayer : public geode::Popup, public XdTextDelegate {
 	
 public:
 

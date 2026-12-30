@@ -135,7 +135,7 @@ bool RenderSettingsLayer::setup() {
     argsInput->setMaxLabelWidth(170.f);
     argsInput->setScale(0.75);
     argsInput->setString(mod->getSavedValue<std::string>("render_args").c_str());
-    argsInput->setDelegate(this);
+    argsInput->setDelegate(static_cast<TextInputDelegate*>(static_cast<XdTextDelegate*>(this)));
     argsInput->setAllowedChars(" 0123456789abcdefghijklmnopqrstuvwxyz-_:;.\"\\/[](){}+=<>|!*&'%@");
     menu->addChild(argsInput);
 
@@ -170,7 +170,7 @@ bool RenderSettingsLayer::setup() {
     audioArgsInput->setMaxLabelWidth(165.f);
     audioArgsInput->setScale(0.75);
     audioArgsInput->setString(mod->getSavedValue<std::string>("render_audio_args").c_str());
-    audioArgsInput->setDelegate(this);
+    audioArgsInput->setDelegate(static_cast<TextInputDelegate*>(static_cast<XdTextDelegate*>(this)));
     audioArgsInput->setAllowedChars(" 0123456789abcdefghijklmnopqrstuvwxyz-_:;.\"\\/[](){}+=<>|!*&'%@");
     menu->addChild(audioArgsInput);
 
@@ -204,7 +204,7 @@ bool RenderSettingsLayer::setup() {
     videoArgsInput->setScale(0.75);
     videoArgsInput->setString(mod->getSavedValue<std::string>("render_video_args").c_str());
     videoArgsInput->setAllowedChars(" 0123456789abcdefghijklmnopqrstuvwxyz-_:;.\"\\/[](){}+=<>|!*&'%@");
-    videoArgsInput->setDelegate(this);
+    videoArgsInput->setDelegate(static_cast<TextInputDelegate*>(static_cast<XdTextDelegate*>(this)));
     menu->addChild(videoArgsInput);
 
     lbl = CCLabelBMFont::create("Video Args:", "bigFont.fnt");
@@ -232,7 +232,7 @@ bool RenderSettingsLayer::setup() {
     secondsInput->setMaxLabelWidth(90.f);
     secondsInput->setScale(0.75);
     secondsInput->setString(mod->getSavedValue<std::string>("render_seconds_after").c_str());
-    secondsInput->setDelegate(this);
+    secondsInput->setDelegate(static_cast<TextInputDelegate*>(static_cast<XdTextDelegate*>(this)));
     secondsInput->setMaxLabelLength(2);
     secondsInput->setAllowedChars("0123456789.");
     menu->addChild(secondsInput);
@@ -294,8 +294,8 @@ bool RenderSettingsLayer::setup() {
     fadeInInput->setScale(0.5f);
     fadeInInput->setPosition(ccp(100, -32));
     fadeInInput->setString(Mod::get()->getSavedValue<std::string>("render_fade_in_time").c_str());
-    fadeInInput->getInputNode()->setDelegate(this);
-    fadeInInput->getInputNode()->setAllowedChars("0123456789.");
+    fadeInInput->setCallback([this](std::string const&) { textChanged(nullptr); });
+    fadeInInput->setFilter("0123456789.");
     menu->addChild(fadeInInput);
     
     CCMenuItemToggler* toggle = CCMenuItemToggler::create(
@@ -336,16 +336,16 @@ bool RenderSettingsLayer::setup() {
     extensionInput->setScale(0.8f);
     extensionInput->setPosition(ccp(209, -5));
     extensionInput->setString(Mod::get()->getSavedValue<std::string>("render_file_extension").c_str());
-    extensionInput->getInputNode()->setDelegate(this);
-    extensionInput->getInputNode()->setAllowedChars("abcdefghijklmnñopqrstuvwxyz0123456789.");
+    extensionInput->setCallback([this](std::string const&) { textChanged(nullptr); });
+    extensionInput->setFilter("abcdefghijklmnñopqrstuvwxyz0123456789.");
     menu->addChild(extensionInput);
 
     fadeOutInput = TextInput::create(50.f, "s", "bigFont.fnt");
     fadeOutInput->setScale(0.5f);
     fadeOutInput->setPosition(ccp(100, -58));
     fadeOutInput->setString(Mod::get()->getSavedValue<std::string>("render_fade_out_time").c_str());
-    fadeOutInput->getInputNode()->setDelegate(this);
-    fadeOutInput->getInputNode()->setAllowedChars("0123456789.");
+    fadeOutInput->setCallback([this](std::string const&) { textChanged(nullptr); });
+    fadeOutInput->setFilter("0123456789.");
     menu->addChild(fadeOutInput);
 
     toggle = CCMenuItemToggler::create(

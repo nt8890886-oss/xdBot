@@ -6,8 +6,16 @@
 
 // Ghi MP4 (H.264) bằng AVAssetWriter. Gọi tất cả hàm trên cùng một thread.
 // Hàm trả về chuỗi rỗng nếu thành công, ngược lại là mô tả lỗi.
+struct IOSClick {
+    double time;      // giây trong video
+    std::string path; // tệp âm thanh click
+    float gain;
+};
+
 class IOSRecorder {
 public:
+    // Trộn các tiếng click thành tệp WAV dài đúng bằng duration giây
+    static std::string mixClicks(std::string const& wav, std::vector<IOSClick> const& clicks, double duration);
     IOSRecorder() = default;
     ~IOSRecorder();
     IOSRecorder(IOSRecorder const&) = delete;

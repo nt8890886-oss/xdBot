@@ -55,11 +55,6 @@ public:
     ffmpeg::events::Recorder ffmpeg;
 #ifdef GEODE_IS_IOS
     IOSRecorder iosRecorder;
-    int iosRepeat = 1;
-    double iosLastTime = -1.0;
-    double iosVideoTime = 0.0;
-    int64_t iosFrameCount = 0;
-    std::vector<IOSClick> iosClicks;
 #endif
     std::vector<uint8_t> currentFrame;
     std::mutex lock;

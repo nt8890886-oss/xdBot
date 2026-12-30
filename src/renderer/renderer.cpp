@@ -1,8 +1,5 @@
 #include "../includes.hpp"
 #include "../ui/game_ui.hpp"
-#ifdef GEODE_IS_IOS
-#include "../hacks/clickbot.hpp"
-#endif
 #include "../utils/subprocess.hpp"
 
 #include <Geode/modify/FMODAudioEngine.hpp>
@@ -92,30 +89,6 @@ class $modify(FMODAudioEngine) {
 };
 
 class $modify(GJBaseGameLayer) {
-#ifdef GEODE_IS_IOS
-    void handleButton(bool hold, int button, bool player2) {
-        GJBaseGameLayer::handleButton(hold, button, player2);
-
-        auto& g = Global::get();
-        auto& r = g.renderer;
-        PlayLayer* pl = PlayLayer::get();
-        if (!r.recording || !pl || pl->m_isPaused || g.state != state::playing) return;
-        if (button < 1 || button > 3 || (!hold && g.clickbotOnlyHolding)) return;
-
-        std::string id = std::string(hold ? "hold_" : "release_") + buttonInts.at(button);
-        ClickSetting settings = matjson::Serialize<ClickSetting>::from_json(g.mod->getSavedValue<matjson::Value>(id));
-        float gain = (settings.volume / 100.f) * (g.mod->getSavedValue<int64_t>("clickbot_volume") / 100.f);
-        if (settings.disabled || gain <= 0.f) return;
-
-        // Vị trí trong video, không phải thời gian thực
-        double time = 0.0;
-        if (r.iosLastTime >= 0.0)
-            time = r.iosVideoTime - 1.0 / r.fps + (pl->m_gameState.m_levelTime - r.iosLastTime);
-
-        r.iosClicks.push_back({ time, settings.path.string(), gain });
-    }
-#endif
-
     void update(float dt) {
         GJBaseGameLayer::update(dt);
         auto& g = Global::get();
@@ -126,11 +99,7 @@ class $modify(GJBaseGameLayer) {
         
         int frame = Global::getCurrentFrame();
 
-#ifdef GEODE_IS_IOS
-        if (g.renderer.recording)
-#else
         if (g.renderer.recording && frame % static_cast<int>(Global::getTPS() / g.renderer.fps) == 0)
-#endif
             return g.renderer.handleRecording(pl, frame);
 
         if (g.renderer.recordingAudio && !g.renderer.startedAudio) {
@@ -157,20 +126,6 @@ class $modify(CCScheduler) {
         float newDt = 1.f / Global::getTPS();
 
         auto startTime = std::chrono::high_resolution_clock::now();
-
-#ifdef GEODE_IS_IOS
-        // Chạy nhiều tick nhất có thể trong mỗi khung màn hình
-        PlayLayer* pl = PlayLayer::get();
-        if (!pl || pl->m_isPaused) CCScheduler::update(dt);
-        else do {
-            CCScheduler::update(newDt);
-            pl = PlayLayer::get();
-        } while (r.recording && pl && !pl->m_isPaused
-            && std::chrono::high_resolution_clock::now() - startTime < 30ms);
-
-        r.changeRes(true);
-        return;
-#endif
         int mult = static_cast<int>((dt + leftOver) / newDt);
 
         for (int i = 0; i < mult; ++i) {
@@ -347,13 +302,6 @@ void Renderer::start() {
     currentFrame.resize(width * height * 3, 0);
 #endif
     renderedFrames.clear();
-#ifdef GEODE_IS_IOS
-    iosRepeat = 1;
-    iosLastTime = -1.0;
-    iosVideoTime = 0.0;
-    iosFrameCount = 0;
-    iosClicks.clear();
-#endif
     renderer.begin();
     changeRes(false);
 
@@ -414,10 +362,9 @@ void Renderer::start() {
                 lock.lock();
                 if (frameHasData) {
                     const std::vector<uint8_t> frame = currentFrame;
-                    const int repeat = iosRepeat;
                     frameHasData = false;
                     lock.unlock();
-                    if (error.empty()) error = iosRecorder.writeFrame(frame, repeat);
+                    if (error.empty()) error = iosRecorder.writeFrame(frame);
                 }
                 else {
                     lock.unlock();
@@ -436,21 +383,6 @@ void Renderer::start() {
                     FLAlertLayer::create("Render Error", error.c_str(), "Ok")->show();
                 });
                 return;
-            }
-
-            // Chỉ thêm tiếng click của replay, không có nhạc hay SFX
-            if (!iosClicks.empty()) {
-                std::string wav = path + ".clicks.wav";
-                auto audioError = IOSRecorder::mixClicks(wav, iosClicks, static_cast<double>(iosFrameCount) / fps);
-                if (audioError.empty()) audioError = IOSRecorder::addSong(path, wav, 0.0, 1.f);
-                std::error_code ec;
-                std::filesystem::remove(wav, ec);
-                if (!audioError.empty()) {
-                    log::warn("iOS click audio: {}", audioError);
-                    Loader::get()->queueInMainThread([audioError] {
-                        FLAlertLayer::create("Saved Without Clicks", audioError.c_str(), "Ok")->show();
-                    });
-                }
             }
 
             log::info("Render saved: {}", path);
@@ -809,13 +741,6 @@ void MyRenderTexture::capture(std::mutex& lock, std::vector<uint8_t>& data, vola
     CCDirector* director = CCDirector::sharedDirector();
     PlayLayer* pl = PlayLayer::get();
 
-#ifdef GEODE_IS_IOS
-    if (pl->m_debugDrawNode && pl->m_debugDrawNode->isVisible()) {
-        pl->m_debugDrawNode->clear();
-        pl->updateDebugDraw();
-    }
-#endif
-
     if (Global::get().renderer.usingApi) {
         glViewport(0, 0, width, height);
         glGetIntegerv(GL_FRAMEBUFFER_BINDING, &old_fbo);
@@ -877,11 +802,7 @@ void Renderer::handleRecording(PlayLayer* pl, int frame) {
 
         float dt = 1.f / static_cast<double>(fps);
         if (pl->m_hasCompletedLevel) {
-#ifdef GEODE_IS_IOS
-            timeAfter += 1.f / Global::getTPS();
-#else
             timeAfter += dt;
-#endif
             levelFinished = true;
         }
 
@@ -896,22 +817,6 @@ void Renderer::handleRecording(PlayLayer* pl, int frame) {
             if (fmod->getMusicTimeMS(0) - correctMusicTime >= 110)
                 fmod->setMusicTimeMS(correctMusicTime, true, 0);
 
-#ifdef GEODE_IS_IOS
-            {
-                double now = pl->m_gameState.m_levelTime;
-                double step = now - iosLastTime;
-                if (iosLastTime < 0.0 || step <= 0.0 || step > 1.0) step = 1.0 / fps;
-                iosLastTime = now;
-                iosVideoTime += step;
-
-                int64_t target = static_cast<int64_t>(iosVideoTime * fps + 0.5);
-                if (target <= iosFrameCount) return;
-
-                while (frameHasData) {}
-                iosRepeat = static_cast<int>(target - iosFrameCount);
-                iosFrameCount = target;
-            }
-#endif
             captureFrame();
         }
     }

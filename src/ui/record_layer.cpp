@@ -513,7 +513,7 @@ void RecordLayer::openPresets(CCObject*) {
 }
 
 void RecordLayer::onAutosaves(CCObject*) {
-    std::filesystem::path path = Mod::get()->getSettingValue<std::filesystem::path>("autosaves_folder");
+    std::filesystem::path path = std::filesystem::path(Mod::get()->getSettingValue<asp::fs::Path>("autosaves_folder").string());
 
     if (std::filesystem::exists(path))
         LoadMacroLayer::open(static_cast<geode::Popup*>(this), nullptr, true);

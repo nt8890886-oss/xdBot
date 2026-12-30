@@ -26,14 +26,14 @@ class $modify(CCMenu) {
 };
 
 void LoadMacroLayer::open(geode::Popup* layer, geode::Popup* layer2, bool autosaves) {
-	std::filesystem::path path = Mod::get()->getSettingValue<std::filesystem::path>("macros_folder");
+	std::filesystem::path path = std::filesystem::path(Mod::get()->getSettingValue<asp::fs::Path>("macros_folder").string());
 
 	if (!std::filesystem::exists(path)) {
 		if (utils::file::createDirectoryAll(path.string()).isErr())
 			return FLAlertLayer::create("Error", "There was an error getting the folder. ID: 6", "Ok")->show();
 	}
 
-	path = Mod::get()->getSettingValue<std::filesystem::path>("autosaves_folder");
+	path = std::filesystem::path(Mod::get()->getSettingValue<asp::fs::Path>("autosaves_folder").string());
 
 	if (!std::filesystem::exists(path)) {
 		if (utils::file::createDirectoryAll(path.string()).isErr())
@@ -341,7 +341,7 @@ void LoadMacroLayer::updateSort(CCObject*) {
 void LoadMacroLayer::addList(bool refresh, float prevScroll) {
 	cocos2d::CCSize winSize = cocos2d::CCDirector::sharedDirector()->getWinSize();
 
-	std::filesystem::path path = Mod::get()->getSettingValue<std::filesystem::path>(isAutosaves ? "autosaves_folder" : "macros_folder");
+	std::filesystem::path path = std::filesystem::path(Mod::get()->getSettingValue<asp::fs::Path>(isAutosaves ? "autosaves_folder" : "macros_folder").string());
 	std::vector<std::filesystem::path> macros;
 	for (auto const& entry : file::readDirectory(path.string()).unwrapOrDefault())
 		macros.emplace_back(entry.string());

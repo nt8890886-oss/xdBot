@@ -79,7 +79,7 @@ class $modify(EndLevelLayer) {
 
 class $modify(FMODAudioEngine) {
 
-    int playEffect(gd::string path, float speed, float p2, float volume) {
+    int playEffect(std::string path, float speed, float p2, float volume) {
         if (path == "explode_11.ogg" && Global::get().renderer.recording) return 0;
 
         if (path != "playSound_01.ogg" || !Global::get().renderer.recordingAudio)
@@ -212,7 +212,7 @@ bool Renderer::toggle() {
         if (std::filesystem::exists(path))
             g.renderer.start();
         else {
-            if (utils::file::createDirectoryAll(path).isOk())
+            if (utils::file::createDirectoryAll(path.string()).isOk())
                 g.renderer.start();
             else {
                 FLAlertLayer::create("Error", "There was an error getting the renders folder. ID: 11", "Ok")->show();
@@ -436,7 +436,7 @@ void Renderer::start() {
         }
 
         std::filesystem::path tempPath = std::filesystem::path(path).parent_path() / ("temp_" + std::filesystem::path(path).filename().string());
-        std::filesystem::path tempPathAudio = (Mod::get()->getSaveDir() / "temp_audio_file.wav");
+        std::filesystem::path tempPathAudio = std::filesystem::path(((Mod::get()->getSaveDir() / "temp_audio_file.wav")).string());
 
         if (usingApi) {
             std::string file = audioMode == AudioMode::Song ? songFile : "fmodoutput.wav";
@@ -632,7 +632,7 @@ void MyRenderTexture::begin() {
         glGenFramebuffers(1, &fbo);
         glBindFramebuffer(GL_FRAMEBUFFER, fbo);
 
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_2D, texture->getName(), 0);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture->getName(), 0);
 
         texture->setAliasTexParameters();
 
@@ -657,7 +657,7 @@ void MyRenderTexture::begin() {
         glGenFramebuffersEXT(1, &fbo);
         glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, fbo);
 
-        glFramebufferTexture2DEXT(GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_2D, texture->getName(), 0);
+        glFramebufferTexture2DEXT(GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture->getName(), 0);
 
         texture->setAliasTexParameters();
 

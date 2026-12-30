@@ -87,7 +87,7 @@ std::string IOSRecorder::init(std::string const& path, unsigned width, unsigned 
     }
 }
 
-std::string IOSRecorder::writeFrame(std::vector<uint8_t> const& rgba) {
+std::string IOSRecorder::writeFrame(std::vector<uint8_t> const& rgba, int repeat) {
     @autoreleasepool {
         auto impl = m_impl;
         if (!impl) return "Recorder is not initialized";
@@ -95,6 +95,7 @@ std::string IOSRecorder::writeFrame(std::vector<uint8_t> const& rgba) {
         size_t srcStride = static_cast<size_t>(impl->width) * 4;
         if (rgba.size() != srcStride * impl->height) return "Wrong frame size";
 
+        for (int n = 0; n < repeat; ++n) {
         // Chờ bộ mã hóa sẵn sàng, tối đa khoảng 10 giây
         for (int i = 0; !impl->input.readyForMoreMediaData; ++i) {
             if (impl->writer.status != AVAssetWriterStatusWriting)
@@ -131,6 +132,7 @@ std::string IOSRecorder::writeFrame(std::vector<uint8_t> const& rgba) {
         if (!ok) return describe(@"Cannot append frame", impl->writer.error);
 
         ++impl->frames;
+        }
         return "";
     }
 }
@@ -170,5 +172,69 @@ void IOSRecorder::cancel() {
             [m_impl->writer cancelWriting];
         delete m_impl;
         m_impl = nullptr;
+    }
+}
+
+std::string IOSRecorder::addSong(std::string const& video, std::string const& song, double offset, float volume) {
+    @autoreleasepool {
+        NSString* videoPath = [NSString stringWithUTF8String:video.c_str()];
+        NSURL* videoURL = [NSURL fileURLWithPath:videoPath];
+        NSURL* songURL = [NSURL fileURLWithPath:[NSString stringWithUTF8String:song.c_str()]];
+        NSURL* tempURL = [NSURL fileURLWithPath:[videoPath stringByAppendingString:@".audio.mp4"]];
+
+        AVURLAsset* videoAsset = [AVURLAsset URLAssetWithURL:videoURL options:nil];
+        AVURLAsset* songAsset = [AVURLAsset URLAssetWithURL:songURL options:nil];
+        AVAssetTrack* videoTrack = [videoAsset tracksWithMediaType:AVMediaTypeVideo].firstObject;
+        AVAssetTrack* songTrack = [songAsset tracksWithMediaType:AVMediaTypeAudio].firstObject;
+        if (!videoTrack) return "Cannot read the rendered video";
+        if (!songTrack) return "Cannot read the song (iOS does not support this audio format, e.g. OGG)";
+
+        AVMutableComposition* mix = [AVMutableComposition composition];
+        AVMutableCompositionTrack* outVideo = [mix addMutableTrackWithMediaType:AVMediaTypeVideo preferredTrackID:kCMPersistentTrackID_Invalid];
+        AVMutableCompositionTrack* outAudio = [mix addMutableTrackWithMediaType:AVMediaTypeAudio preferredTrackID:kCMPersistentTrackID_Invalid];
+
+        NSError* error = nil;
+        CMTime length = videoAsset.duration;
+        if (![outVideo insertTimeRange:CMTimeRangeMake(kCMTimeZero, length) ofTrack:videoTrack atTime:kCMTimeZero error:&error])
+            return describe(@"Cannot add video", error);
+
+        // offset âm: nhạc bắt đầu muộn hơn video
+        CMTime from = CMTimeMakeWithSeconds(offset > 0 ? offset : 0, 44100);
+        CMTime at = CMTimeMakeWithSeconds(offset < 0 ? -offset : 0, 44100);
+        CMTime available = CMTimeSubtract(songAsset.duration, from);
+        CMTime wanted = CMTimeSubtract(length, at);
+        CMTime take = CMTimeMinimum(available, wanted);
+        if (CMTimeCompare(take, kCMTimeZero) <= 0) return "Song is shorter than the start position";
+        if (![outAudio insertTimeRange:CMTimeRangeMake(from, take) ofTrack:songTrack atTime:at error:&error])
+            return describe(@"Cannot add song", error);
+
+        AVMutableAudioMixInputParameters* level = [AVMutableAudioMixInputParameters audioMixInputParametersWithTrack:outAudio];
+        [level setVolume:volume atTime:kCMTimeZero];
+        AVMutableAudioMix* audioMix = [AVMutableAudioMix audioMix];
+        audioMix.inputParameters = @[level];
+
+        AVAssetExportSession* session = [[AVAssetExportSession alloc] initWithAsset:mix presetName:AVAssetExportPresetHighestQuality];
+        if (!session) return "Cannot create export session";
+        [NSFileManager.defaultManager removeItemAtURL:tempURL error:nil];
+        session.outputURL = tempURL;
+        session.outputFileType = AVFileTypeMPEG4;
+        session.audioMix = audioMix;
+
+        dispatch_semaphore_t done = dispatch_semaphore_create(0);
+        [session exportAsynchronouslyWithCompletionHandler:^{
+            dispatch_semaphore_signal(done);
+        }];
+        dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+
+        if (session.status != AVAssetExportSessionStatusCompleted) {
+            [NSFileManager.defaultManager removeItemAtURL:tempURL error:nil];
+            return describe(@"Cannot export with audio", session.error);
+        }
+
+        // Thay video câm bằng video có nhạc
+        if (![NSFileManager.defaultManager replaceItemAtURL:videoURL withItemAtURL:tempURL
+                backupItemName:nil options:0 resultingItemURL:nil error:&error])
+            return describe(@"Cannot replace video file", error);
+        return "";
     }
 }

@@ -107,9 +107,9 @@ private:
         std::filesystem::path path = Mod::get()->getSettingValue<std::filesystem::path>("render_folder");
 
         if (std::filesystem::exists(path))
-            file::openFolder(path);
-        else if (geode::utils::file::createDirectoryAll(path).isOk())
-            file::openFolder(path);
+            file::openFolder(path.string());
+        else if (geode::utils::file::createDirectoryAll(path.string()).isOk())
+            file::openFolder(path.string());
         else
             FLAlertLayer::create("Error", "There was an error getting the folder. ID: 4", "Ok")->show();
     }

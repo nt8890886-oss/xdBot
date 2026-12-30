@@ -31,7 +31,12 @@ const float ySettingPositions[6]{
 	76.5f, 47.5f, 18.5f, -11.5f, -40.5f, -69.5f
 };
 
-class RecordLayer : public geode::Popup, public TextInputDelegate {
+#ifndef XD_TEXT_DELEGATE
+#define XD_TEXT_DELEGATE
+struct XdTextDelegate : TextInputDelegate {};
+#endif
+
+class RecordLayer : public geode::Popup, public XdTextDelegate {
 public:
 	CCMenuItemToggler* recording = nullptr;
 	CCMenuItemToggler* playing = nullptr;

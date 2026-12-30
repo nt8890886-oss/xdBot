@@ -9,7 +9,6 @@ workflows:
       - name: Build mod
         script: |
           set -e
-          git apply --whitespace=nowarn ios.patch
           brew install geode-sdk/geode/geode-cli
           which cmake || brew install cmake
           git clone --branch v6.1.0 https://github.com/geode-sdk/geode "$HOME/geode-sdk"

@@ -58,7 +58,7 @@ bool Global::hasIncompatibleMods() {
   #ifdef GEODE_IS_WINDOWS
 
   if (Mod* mod = Loader::get()->getLoadedMod("tobyadd.gdh")) {
-    std::filesystem::path configPath = mod->getSaveDir() / "config.json";
+    std::filesystem::path configPath = std::filesystem::path((mod->getSaveDir() / "config.json").string());
 	  using namespace nlohmann;
 
     if (std::filesystem::exists(configPath)) {
@@ -77,7 +77,7 @@ bool Global::hasIncompatibleMods() {
   #else
 
   if (Mod* mod = Loader::get()->getLoadedMod("tobyadd.gdh_mobile")) {
-    std::filesystem::path configPath = mod->getSaveDir() / "config.json";
+    std::filesystem::path configPath = std::filesystem::path((mod->getSaveDir() / "config.json").string());
 	  using namespace nlohmann;
     
     if (std::filesystem::exists(configPath)) {
@@ -335,8 +335,8 @@ $execute{
   }
 
   if (!g.mod->setSavedValue("defaults_set_12", true)) {
-    g.mod->setSettingValue<std::filesystem::path>("macros_folder", g.mod->getSaveDir() / "macros");
-    g.mod->setSettingValue<std::filesystem::path>("autosaves_folder", g.mod->getSaveDir() / "autosaves");
+    g.mod->setSettingValue<std::filesystem::path>("macros_folder", std::filesystem::path((g.mod->getSaveDir() / "macros").string()));
+    g.mod->setSettingValue<std::filesystem::path>("autosaves_folder", std::filesystem::path((g.mod->getSaveDir() / "autosaves").string()));
   }
 
   #ifdef GEODE_IS_ANDROID
@@ -378,7 +378,7 @@ $execute{
   }
 
   if (!g.mod->setSavedValue("defaults_set3", true)) {
-    g.mod->setSettingValue<std::filesystem::path>("render_folder", g.mod->getSaveDir() / "renders");
+    g.mod->setSettingValue<std::filesystem::path>("render_folder", std::filesystem::path((g.mod->getSaveDir() / "renders").string()));
     g.mod->setSavedValue("render_file_extension", std::string(".mp4"));
     g.mod->setSavedValue("render_sfx_volume", 1.f);
     g.mod->setSavedValue("render_music_volume", 1.f);
@@ -397,7 +397,7 @@ $execute{
 
     g.mod->setSavedValue("render_codec", std::string("libx264"));
     #ifdef GEODE_IS_WINDOWS
-    g.mod->setSettingValue("ffmpeg_path", geode::dirs::getGameDir() / "ffmpeg.exe");
+    g.mod->setSettingValue<std::filesystem::path>("ffmpeg_path", std::filesystem::path((geode::dirs::getGameDir() / "ffmpeg.exe").string()));
     #endif
 
     g.mod->setSavedValue("render_record_audio", true);

@@ -113,11 +113,11 @@ class $modify(PlayLayer) {
   }
 
   $override
-  bool init(GJGameLevel * level, bool b1, bool b2) {
+  bool init(GJGameLevel * level, bool b1) {
     auto& g = Global::get();
     g.firstAttempt = true;
 
-    if (!PlayLayer::init(level, b1, b2)) return false;
+    if (!PlayLayer::init(level, b1)) return false;
 
     Global::updateKeybinds();
 

@@ -99,7 +99,11 @@ class $modify(GJBaseGameLayer) {
         
         int frame = Global::getCurrentFrame();
 
+#ifdef GEODE_IS_IOS
+        if (g.renderer.recording)
+#else
         if (g.renderer.recording && frame % static_cast<int>(Global::getTPS() / g.renderer.fps) == 0)
+#endif
             return g.renderer.handleRecording(pl, frame);
 
         if (g.renderer.recordingAudio && !g.renderer.startedAudio) {
@@ -302,6 +306,12 @@ void Renderer::start() {
     currentFrame.resize(width * height * 3, 0);
 #endif
     renderedFrames.clear();
+#ifdef GEODE_IS_IOS
+    iosRepeat = 1;
+    iosLastTime = -1.0;
+    iosVideoTime = 0.0;
+    iosFrameCount = 0;
+#endif
     renderer.begin();
     changeRes(false);
 
@@ -362,9 +372,10 @@ void Renderer::start() {
                 lock.lock();
                 if (frameHasData) {
                     const std::vector<uint8_t> frame = currentFrame;
+                    const int repeat = iosRepeat;
                     frameHasData = false;
                     lock.unlock();
-                    if (error.empty()) error = iosRecorder.writeFrame(frame);
+                    if (error.empty()) error = iosRecorder.writeFrame(frame, repeat);
                 }
                 else {
                     lock.unlock();
@@ -383,6 +394,17 @@ void Renderer::start() {
                     FLAlertLayer::create("Render Error", error.c_str(), "Ok")->show();
                 });
                 return;
+            }
+
+            if ((Mod::get()->getSavedValue<bool>("render_only_song") || Mod::get()->getSavedValue<bool>("render_record_audio"))
+                    && musicVolume > 0.f) {
+                auto audioError = IOSRecorder::addSong(path, songFile, songOffset, musicVolume);
+                if (!audioError.empty()) {
+                    log::warn("iOS render audio: {}", audioError);
+                    Loader::get()->queueInMainThread([audioError] {
+                        FLAlertLayer::create("Saved Without Audio", audioError.c_str(), "Ok")->show();
+                    });
+                }
             }
 
             log::info("Render saved: {}", path);
@@ -741,6 +763,13 @@ void MyRenderTexture::capture(std::mutex& lock, std::vector<uint8_t>& data, vola
     CCDirector* director = CCDirector::sharedDirector();
     PlayLayer* pl = PlayLayer::get();
 
+#ifdef GEODE_IS_IOS
+    if (pl->m_debugDrawNode && pl->m_debugDrawNode->isVisible()) {
+        pl->m_debugDrawNode->clear();
+        pl->updateDebugDraw();
+    }
+#endif
+
     if (Global::get().renderer.usingApi) {
         glViewport(0, 0, width, height);
         glGetIntegerv(GL_FRAMEBUFFER_BINDING, &old_fbo);
@@ -817,6 +846,22 @@ void Renderer::handleRecording(PlayLayer* pl, int frame) {
             if (fmod->getMusicTimeMS(0) - correctMusicTime >= 110)
                 fmod->setMusicTimeMS(correctMusicTime, true, 0);
 
+#ifdef GEODE_IS_IOS
+            {
+                double now = pl->m_gameState.m_levelTime;
+                double step = now - iosLastTime;
+                if (iosLastTime < 0.0 || step <= 0.0 || step > 1.0) step = 1.0 / fps;
+                iosLastTime = now;
+                iosVideoTime += step;
+
+                int64_t target = static_cast<int64_t>(iosVideoTime * fps + 0.5);
+                if (target <= iosFrameCount) return;
+
+                while (frameHasData) {}
+                iosRepeat = static_cast<int>(target - iosFrameCount);
+                iosFrameCount = target;
+            }
+#endif
             captureFrame();
         }
     }

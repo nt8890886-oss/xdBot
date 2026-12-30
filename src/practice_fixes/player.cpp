@@ -164,7 +164,7 @@ PlayerData PlayerPracticeFixes::saveData(PlayerObject* player) {
     data.m_maybeReverseAcceleration = player->m_maybeReverseAcceleration;
     data.m_xVelocityRelated2 = player->m_xVelocityRelated2;
     data.m_isDashing = player->m_isDashing;
-    data.m_unk9e8 = player->m_unk9e8;
+    data.m_unk9e8 = player->m_dashFireFrame;
     data.m_groundObjectMaterial = player->m_groundObjectMaterial;
     data.m_vehicleSize = player->m_vehicleSize;
     data.m_playerSpeed = player->m_playerSpeed;
@@ -196,9 +196,6 @@ PlayerData PlayerPracticeFixes::saveData(PlayerObject* player) {
     data.m_unk838 = player->m_unk838;
     data.m_stateOnGround = player->m_stateOnGround;
     data.m_stateUnk = player->m_stateUnk;
-    data.m_stateNoStickX = player->m_stateNoStickX;
-    data.m_stateNoStickY = player->m_stateNoStickY;
-    data.m_stateUnk2 = player->m_stateUnk2;
     data.m_stateBoostX = player->m_stateBoostX;
     data.m_stateBoostY = player->m_stateBoostY;
     data.m_maybeStateForce2 = player->m_maybeStateForce2;
@@ -411,7 +408,7 @@ void PlayerPracticeFixes::applyData(PlayerObject* player, PlayerData data, bool 
     player->m_maybeReverseAcceleration = data.m_maybeReverseAcceleration;
     player->m_xVelocityRelated2 = data.m_xVelocityRelated2;
     if (!isFakePlayer) player->m_isDashing = data.m_isDashing;
-    player->m_unk9e8 = data.m_unk9e8;
+    player->m_dashFireFrame = data.m_unk9e8;
     player->m_groundObjectMaterial = data.m_groundObjectMaterial;
     player->m_vehicleSize = data.m_vehicleSize;
     player->m_playerSpeed = data.m_playerSpeed;
@@ -443,9 +440,6 @@ void PlayerPracticeFixes::applyData(PlayerObject* player, PlayerData data, bool 
     player->m_unk838 = data.m_unk838;
     player->m_stateOnGround = data.m_stateOnGround;
     player->m_stateUnk = data.m_stateUnk;
-    player->m_stateNoStickX = data.m_stateNoStickX;
-    player->m_stateNoStickY = data.m_stateNoStickY;
-    player->m_stateUnk2 = data.m_stateUnk2;
     player->m_stateBoostX = data.m_stateBoostX;
     player->m_stateBoostY = data.m_stateBoostY;
     player->m_maybeStateForce2 = data.m_maybeStateForce2;

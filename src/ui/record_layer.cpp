@@ -551,7 +551,7 @@ bool RecordLayer::setup() {
     m_bgSprite->setPosition(m_bgSprite->getPosition() + offset);
 
     m_closeBtn->setPosition(m_closeBtn->getPosition() + ccp(-6.75, 6.75));
-    m_closeBtn->getNormalImage()->setScale(0.575f);
+    m_closeBtn->getDisplayNode()->setScale(0.575f);
 
     menu = CCMenu::create();
     m_mainLayer->addChild(menu);
@@ -772,7 +772,7 @@ bool RecordLayer::setup() {
     widthInput->setTouchEnabled(true);
     widthInput->setAllowedChars("0123456789");
     widthInput->setString(mod->getSavedValue<std::string>("render_width2").c_str());
-    widthInput->setDelegate(this);
+    widthInput->setDelegate(static_cast<TextInputDelegate*>(static_cast<XdTextDelegate*>(this)));
     widthInput->setID("render-input");
     menu->addChild(widthInput);
 
@@ -786,7 +786,7 @@ bool RecordLayer::setup() {
     heightInput->setTouchEnabled(true);
     heightInput->setAllowedChars("0123456789");
     heightInput->setString(mod->getSavedValue<std::string>("render_height").c_str());
-    heightInput->setDelegate(this);
+    heightInput->setDelegate(static_cast<TextInputDelegate*>(static_cast<XdTextDelegate*>(this)));
     heightInput->setID("render-input");
     menu->addChild(heightInput);
 
@@ -800,7 +800,7 @@ bool RecordLayer::setup() {
     bitrateInput->setTouchEnabled(true);
     bitrateInput->setAllowedChars("0123456789");
     bitrateInput->setString(mod->getSavedValue<std::string>("render_bitrate").c_str());
-    bitrateInput->setDelegate(this);
+    bitrateInput->setDelegate(static_cast<TextInputDelegate*>(static_cast<XdTextDelegate*>(this)));
     menu->addChild(bitrateInput);
 
     CCSprite* emptyBtn = CCSprite::createWithSpriteFrameName("GJ_plainBtn_001.png");
@@ -841,7 +841,7 @@ bool RecordLayer::setup() {
     codecInput->setContentSize({ 79, 20 });
     codecInput->setScale(0.75);
     codecInput->setString(mod->getSavedValue<std::string>("render_codec").c_str());
-    codecInput->setDelegate(this);
+    codecInput->setDelegate(static_cast<TextInputDelegate*>(static_cast<XdTextDelegate*>(this)));
     codecInput->setAllowedChars("0123456789abcdefghijklmnopqrstuvwxyz-_.\"\\/");
     codecInput->setMaxLabelWidth(74.f);
     menu->addChild(codecInput);
@@ -857,7 +857,7 @@ bool RecordLayer::setup() {
     fpsInput->setContentSize({ 32, 20 });
     fpsInput->setAllowedChars("0123456789");
     fpsInput->setString(mod->getSavedValue<std::string>("render_fps").c_str());
-    fpsInput->setDelegate(this);
+    fpsInput->setDelegate(static_cast<TextInputDelegate*>(static_cast<XdTextDelegate*>(this)));
     menu->addChild(fpsInput);
 
     bg = CCScale9Sprite::create("square02b_001.png", { 0, 0, 80, 80 });
@@ -1079,7 +1079,7 @@ void RecordLayer::loadSetting(RecordSetting sett, float yPos) {
         speedhackInput->setAllowedChars("0123456789.");
         speedhackInput->setString(mod->getSavedValue<std::string>("macro_speedhack").c_str());
         speedhackInput->setMaxLabelWidth(30.f);
-        speedhackInput->setDelegate(this);
+        speedhackInput->setDelegate(static_cast<TextInputDelegate*>(static_cast<XdTextDelegate*>(this)));
         speedhackInput->setMaxLabelLength(6);
 
         nodes.push_back(static_cast<CCNode*>(speedhackInput));
@@ -1110,7 +1110,7 @@ void RecordLayer::loadSetting(RecordSetting sett, float yPos) {
         tpsInput->setAllowedChars("0123456789.");
         tpsInput->setString(Utils::getSimplifiedString(fmt::format("{:.3f}", Mod::get()->getSavedValue<double>("macro_tps"))).c_str());
         tpsInput->setMaxLabelWidth(30.f);
-        tpsInput->setDelegate(this);
+        tpsInput->setDelegate(static_cast<TextInputDelegate*>(static_cast<XdTextDelegate*>(this)));
         tpsInput->setMaxLabelLength(9);
 
         nodes.push_back(static_cast<CCNode*>(tpsInput));
@@ -1141,7 +1141,7 @@ void RecordLayer::loadSetting(RecordSetting sett, float yPos) {
         seedInput->setAllowedChars("0123456789");
         seedInput->setString(mod->getSavedValue<std::string>("macro_seed").c_str());
         seedInput->setMaxLabelWidth(70.f);
-        seedInput->setDelegate(this);
+        seedInput->setDelegate(static_cast<TextInputDelegate*>(static_cast<XdTextDelegate*>(this)));
         seedInput->setMaxLabelLength(20);
 
         nodes.push_back(static_cast<CCNode*>(seedInput));
@@ -1172,7 +1172,7 @@ void RecordLayer::loadSetting(RecordSetting sett, float yPos) {
         respawnInput->setAllowedChars("0123456789.");
         respawnInput->setString(fmt::format("{:.2}", mod->getSavedValue<double>("respawn_time")).c_str());
         respawnInput->setMaxLabelWidth(30.f);
-        respawnInput->setDelegate(this);
+        respawnInput->setDelegate(static_cast<TextInputDelegate*>(static_cast<XdTextDelegate*>(this)));
         respawnInput->setMaxLabelLength(4);
 
         nodes.push_back(static_cast<CCNode*>(respawnInput));

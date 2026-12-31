@@ -17,7 +17,7 @@ if (IOS OR CMAKE_SYSTEM_NAME STREQUAL "iOS")
         COMPILE_FLAGS "-fobjc-arc -std=c++20"
         SKIP_PRECOMPILE_HEADERS ON)
     target_link_libraries(${PROJECT_NAME}
-        "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo" "-framework Foundation")
+        "-framework Accelerate" "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo" "-framework Foundation")
 endif()
 # hiện toàn bộ lỗi trong một lần build
 target_compile_options(${PROJECT_NAME} PRIVATE -ferror-limit=0)

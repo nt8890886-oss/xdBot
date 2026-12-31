@@ -4,6 +4,11 @@
 #import <CoreVideo/CoreVideo.h>
 
 #include "ios_recorder.hpp"
+#include <chrono>
+
+static double secondsSince(std::chrono::steady_clock::time_point t) {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count();
+}
 
 struct IOSRecorder::Impl {
     AVAssetWriter* writer = nil;
@@ -33,6 +38,7 @@ std::string IOSRecorder::init(std::string const& path, unsigned width, unsigned 
 
         auto impl = new Impl();
         m_impl = impl;
+        waitTime = convertTime = appendTime = 0.0;
         impl->width = width;
         impl->height = height;
         impl->fps = fps;
@@ -98,12 +104,16 @@ std::string IOSRecorder::writeFrame(std::vector<uint8_t> const& rgba, int repeat
 
         for (int n = 0; n < repeat; ++n) {
         // Chờ bộ mã hóa sẵn sàng, tối đa khoảng 10 giây
+        auto mark = std::chrono::steady_clock::now();
         for (int i = 0; !impl->input.readyForMoreMediaData; ++i) {
             if (impl->writer.status != AVAssetWriterStatusWriting)
                 return describe(@"Writer stopped", impl->writer.error);
             if (i > 10000) return "Video encoder timed out";
             [NSThread sleepForTimeInterval:0.001];
         }
+
+        waitTime += secondsSince(mark);
+        mark = std::chrono::steady_clock::now();
 
         CVPixelBufferPoolRef pool = impl->adaptor.pixelBufferPool;
         CVPixelBufferRef buffer = nullptr;
@@ -123,9 +133,13 @@ std::string IOSRecorder::writeFrame(std::vector<uint8_t> const& rgba, int repeat
         }
         CVPixelBufferUnlockBaseAddress(buffer, 0);
 
+        convertTime += secondsSince(mark);
+        mark = std::chrono::steady_clock::now();
+
         CMTime time = CMTimeMake(impl->frames, static_cast<int32_t>(impl->fps));
         BOOL ok = [impl->adaptor appendPixelBuffer:buffer withPresentationTime:time];
         CVPixelBufferRelease(buffer);
+        appendTime += secondsSince(mark);
         if (!ok) return describe(@"Cannot append frame", impl->writer.error);
 
         ++impl->frames;

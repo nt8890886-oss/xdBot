@@ -2,6 +2,9 @@
 #include "ffmpeg/events.hpp"
 #ifdef GEODE_IS_IOS
 #include "ios/ios_recorder.hpp"
+#include <condition_variable>
+#include <chrono>
+#include <deque>
 #endif
 
 enum AudioMode {
@@ -55,6 +58,17 @@ public:
     ffmpeg::events::Recorder ffmpeg;
 #ifdef GEODE_IS_IOS
     IOSRecorder iosRecorder;
+    int iosRepeat = 1;
+    double iosLastTime = -1.0;
+    double iosVideoTime = 0.0;
+    int64_t iosFrameCount = 0;
+    std::vector<IOSClick> iosClicks;
+    std::deque<std::pair<std::vector<uint8_t>, int>> iosQueue;
+    std::vector<std::vector<uint8_t>> iosFree;
+    std::condition_variable iosSignal;
+    double iosCaptureTime = 0.0;
+    double iosWaitTime = 0.0;
+    std::chrono::steady_clock::time_point iosStart;
 #endif
     std::vector<uint8_t> currentFrame;
     std::mutex lock;

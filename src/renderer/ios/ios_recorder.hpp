@@ -28,6 +28,10 @@ public:
     // Ghép nhạc vào video đã ghi xong. offset: vị trí bắt đầu trong bài (giây)
     static std::string addSong(std::string const& video, std::string const& song, double offset, float volume);
     std::string finish();
+    // Thời gian cộng dồn (giây) để chẩn đoán
+    double waitTime = 0.0;    // chờ bộ mã hóa sẵn sàng
+    double convertTime = 0.0; // lật ảnh, đổi màu
+    double appendTime = 0.0;  // đưa khung vào AVAssetWriter
     void cancel();
 
 private:

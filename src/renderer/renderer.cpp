@@ -150,33 +150,73 @@ class $modify(GJBaseGameLayer) {
 float leftOver = 0.f;
 
 #ifdef GEODE_IS_IOS
+static std::string clockText(double seconds) {
+    int t = static_cast<int>(seconds);
+    return fmt::format("{}:{:02}", t / 60, t % 60);
+}
+
+// Overlay gắn vào scene (không phải PlayLayer) nên không lọt vào video
 static void updateRenderEta() {
     auto& r = Global::get().renderer;
     auto scene = CCDirector::get()->getRunningScene();
     if (!scene) return;
 
-    auto label = static_cast<CCLabelBMFont*>(scene->getChildByID("render-eta"_spr));
+    auto root = scene->getChildByID("render-overlay"_spr);
     PlayLayer* pl = PlayLayer::get();
     if (!r.recording || !pl) {
-        if (label) label->removeFromParent();
+        if (root) root->removeFromParent();
         return;
     }
 
-    if (!label) {
-        auto size = CCDirector::get()->getWinSize();
-        label = CCLabelBMFont::create("Rendering...", "bigFont.fnt");
-        label->setID("render-eta"_spr);
-        label->setScale(0.4f);
-        label->setPosition({ size.width / 2, size.height - 20.f });
-        scene->addChild(label, 1000);
+    auto win = CCDirector::get()->getWinSize();
+    float barWidth = win.width * 0.48f;
+
+    if (!root) {
+        root = CCNode::create();
+        root->setID("render-overlay"_spr);
+        scene->addChild(root, 1000);
+
+        auto text = [&](char const* id, float x, float y, float scale) {
+            auto label = CCLabelBMFont::create("", "bigFont.fnt");
+            label->setID(id);
+            label->setScale(scale);
+            label->setPosition({ x, y });
+            root->addChild(label);
+        };
+        text("info", win.width / 2, win.height * 0.57f, 0.35f);
+        text("diag", win.width / 2, win.height * 0.445f, 0.22f);
+
+        auto box = [&](ccColor4B color, float w, float h, int z, char const* id) {
+            auto layer = CCLayerColor::create(color, w, h);
+            layer->setPosition({ (win.width - barWidth) / 2 - (w - barWidth) / 2, win.height * 0.5f - h / 2 });
+            layer->setID(id);
+            root->addChild(layer, z);
+        };
+        box({ 0, 0, 0, 255 }, barWidth + 6.f, 15.f, 0, "outline");
+        box({ 255, 255, 255, 255 }, barWidth + 4.f, 13.f, 1, "border");
+        box({ 20, 20, 80, 255 }, barWidth, 9.f, 2, "groove");
+        box({ 255, 255, 255, 255 }, barWidth, 9.f, 3, "fill");
     }
 
-    float percent = pl->getCurrentPercent();
+    float percent = std::clamp(pl->getCurrentPercent(), 0.f, 100.f);
     double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - r.iosStart).count();
-    if (percent < 2.f || elapsed < 2.0) return;
+    double video = static_cast<double>(r.iosFrameCount) / r.fps;
+    double speed = elapsed > 0.0 ? video / elapsed : 0.0;
 
-    int left = static_cast<int>(elapsed * std::max(0.f, 100.f - percent) / percent);
-    label->setString(fmt::format("Rendering {:.0f}% - {}:{:02} left", percent, left / 60, left % 60).c_str());
+    // Tổng số khung không biết trước nên ước tính từ % của level
+    std::string left = "estimating...";
+    if (percent >= 1.f && elapsed >= 2.0 && speed > 0.0) {
+        double remaining = video * (100.0 - percent) / percent;
+        left = clockText(remaining / speed) + " left";
+    }
+
+    auto label = [&](char const* id, std::string const& text) {
+        static_cast<CCLabelBMFont*>(root->getChildByID(id))->setString(text.c_str());
+    };
+    label("info", fmt::format("{:.1f}%  |  {:.2f}x  |  {} elapsed  |  {}", percent, speed, clockText(elapsed), left));
+    label("diag", fmt::format("frames {}  draw {:.1f}s  read {:.1f}s  queue {:.1f}s",
+        r.iosFrameCount, r.iosVisitTime, r.iosReadTime, r.iosWaitTime));
+    root->getChildByID("fill")->setContentSize({ barWidth * percent / 100.f, 9.f });
 }
 #endif
 
@@ -206,7 +246,9 @@ class $modify(CCScheduler) {
             CCScheduler::update(newDt);
             pl = PlayLayer::get();
         } while (r.recording && pl && !pl->m_isPaused
-            && std::chrono::high_resolution_clock::now() - startTime < 250ms);
+            && std::chrono::high_resolution_clock::now() - startTime < 200ms);
+        if (r.recording)
+            r.iosLoopTime += std::chrono::duration<double>(std::chrono::high_resolution_clock::now() - startTime).count();
 
         r.changeRes(true);
         return;
@@ -400,6 +442,7 @@ void Renderer::start() {
     }
     iosCaptureTime = 0.0;
     iosWaitTime = 0.0;
+    iosVisitTime = iosReadTime = iosLoopTime = 0.0;
     iosStart = std::chrono::steady_clock::now();
 #endif
     renderer.begin();
@@ -494,10 +537,16 @@ void Renderer::start() {
             }
 
             // Chỉ thêm tiếng click của replay, không có nhạc hay SFX
+            double mixTime = 0.0, muxTime = 0.0;
+            double writerFinish = std::chrono::duration<double>(std::chrono::steady_clock::now() - finishStart).count();
             if (!iosClicks.empty()) {
+                auto mark = std::chrono::steady_clock::now();
                 std::string wav = path + ".clicks.m4a";
                 auto audioError = IOSRecorder::mixClicks(wav, iosClicks, static_cast<double>(iosFrameCount) / fps);
+                mixTime = std::chrono::duration<double>(std::chrono::steady_clock::now() - mark).count();
+                mark = std::chrono::steady_clock::now();
                 if (audioError.empty()) audioError = IOSRecorder::addSong(path, wav, 0.0, 1.f);
+                muxTime = std::chrono::duration<double>(std::chrono::steady_clock::now() - mark).count();
                 std::error_code ec;
                 std::filesystem::remove(wav, ec);
                 if (!audioError.empty()) {
@@ -509,12 +558,14 @@ void Renderer::start() {
             }
 
             auto now = std::chrono::steady_clock::now();
+            double total = std::chrono::duration<double>(now - iosStart).count();
+            double gameplay = std::max(0.0, iosLoopTime - iosVisitTime - iosReadTime - iosWaitTime);
             std::string report = fmt::format(
-                "Video {:.1f}s, total {:.1f}s\ncapture {:.1f}s, wait encoder {:.1f}s\nencode {:.1f}s, finish+audio {:.1f}s\n{}",
-                static_cast<double>(iosFrameCount) / fps,
-                std::chrono::duration<double>(now - iosStart).count(),
-                iosCaptureTime, iosWaitTime, encodeTime,
-                std::chrono::duration<double>(now - finishStart).count(), path);
+                "Video {:.1f}s, total {:.1f}s\ngame {:.1f}  draw {:.1f}  read {:.1f}\nqueue wait {:.1f}  screen {:.1f}\n"
+                "encoder wait {:.1f}  convert {:.1f}  append {:.1f}\nfinish {:.1f}  clicks {:.1f}  mux {:.1f}\n{}",
+                static_cast<double>(iosFrameCount) / fps, total, gameplay, iosVisitTime, iosReadTime,
+                iosWaitTime, std::max(0.0, total - iosLoopTime), iosRecorder.waitTime, iosRecorder.convertTime,
+                iosRecorder.appendTime, writerFinish, mixTime, muxTime, path);
 
             log::info("Render saved: {}", report);
             Loader::get()->queueInMainThread([report] {
@@ -882,11 +933,18 @@ void MyRenderTexture::capture(std::mutex& lock, std::vector<uint8_t>& data, vola
         glGetIntegerv(GL_FRAMEBUFFER_BINDING, &old_fbo);
         glBindFramebuffer(GL_FRAMEBUFFER, fbo);
 
+#ifdef GEODE_IS_IOS
+        auto visitStart = std::chrono::steady_clock::now();
+#endif
         pl->visit();
 
         glPixelStorei(GL_PACK_ALIGNMENT, 1);
 #ifdef GEODE_IS_IOS
+        auto readStart = std::chrono::steady_clock::now();
         glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, data.data());
+        auto readEnd = std::chrono::steady_clock::now();
+        Global::get().renderer.iosVisitTime += std::chrono::duration<double>(readStart - visitStart).count();
+        Global::get().renderer.iosReadTime += std::chrono::duration<double>(readEnd - readStart).count();
 #else
         lock.lock();
         hasData = true;

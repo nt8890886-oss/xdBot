@@ -68,6 +68,9 @@ public:
     std::condition_variable iosSignal;
     double iosCaptureTime = 0.0;
     double iosWaitTime = 0.0;
+    double iosVisitTime = 0.0;
+    double iosReadTime = 0.0;
+    double iosLoopTime = 0.0;
     std::chrono::steady_clock::time_point iosStart;
 #endif
     std::vector<uint8_t> currentFrame;

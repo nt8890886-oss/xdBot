@@ -1,5 +1,8 @@
 #include "../includes.hpp"
 #include "../ui/game_ui.hpp"
+#ifdef GEODE_IS_IOS
+#include "../hacks/clickbot.hpp"
+#endif
 #include "../utils/subprocess.hpp"
 
 #include <Geode/modify/FMODAudioEngine.hpp>
@@ -89,6 +92,35 @@ class $modify(FMODAudioEngine) {
 };
 
 class $modify(GJBaseGameLayer) {
+#ifdef GEODE_IS_IOS
+    void handleButton(bool hold, int button, bool player2) {
+        GJBaseGameLayer::handleButton(hold, button, player2);
+
+        auto& g = Global::get();
+        auto& r = g.renderer;
+        PlayLayer* pl = PlayLayer::get();
+        if (!r.recording || !pl || pl->m_isPaused || g.state != state::playing) return;
+        if (button < 1 || button > 3 || (!hold && g.clickbotOnlyHolding)) return;
+
+        std::string id = std::string(hold ? "hold_" : "release_") + buttonInts.at(button);
+        ClickSetting settings = matjson::Serialize<ClickSetting>::from_json(g.mod->getSavedValue<matjson::Value>(id));
+        float gain = (settings.volume / 100.f) * (g.mod->getSavedValue<int64_t>("clickbot_volume") / 100.f);
+        if (settings.disabled || gain <= 0.f) return;
+
+        // Vị trí trong video, không phải thời gian thực
+        double time = 0.0;
+        if (r.iosLastTime >= 0.0)
+            time = r.iosVideoTime - 1.0 / r.fps + (pl->m_gameState.m_levelTime - r.iosLastTime);
+
+        std::error_code ec;
+        std::filesystem::path sound = settings.path;
+        if (!std::filesystem::exists(sound, ec))
+            sound = std::filesystem::path(g.mod->getResourcesDir().string()) / fmt::format("default_{}.mp3", id);
+
+        r.iosClicks.push_back({ time, sound.string(), gain });
+    }
+#endif
+
     void update(float dt) {
         GJBaseGameLayer::update(dt);
         auto& g = Global::get();
@@ -99,7 +131,11 @@ class $modify(GJBaseGameLayer) {
         
         int frame = Global::getCurrentFrame();
 
+#ifdef GEODE_IS_IOS
+        if (g.renderer.recording)
+#else
         if (g.renderer.recording && frame % static_cast<int>(Global::getTPS() / g.renderer.fps) == 0)
+#endif
             return g.renderer.handleRecording(pl, frame);
 
         if (g.renderer.recordingAudio && !g.renderer.startedAudio) {
@@ -113,9 +149,43 @@ class $modify(GJBaseGameLayer) {
 
 float leftOver = 0.f;
 
+#ifdef GEODE_IS_IOS
+static void updateRenderEta() {
+    auto& r = Global::get().renderer;
+    auto scene = CCDirector::get()->getRunningScene();
+    if (!scene) return;
+
+    auto label = static_cast<CCLabelBMFont*>(scene->getChildByID("render-eta"_spr));
+    PlayLayer* pl = PlayLayer::get();
+    if (!r.recording || !pl) {
+        if (label) label->removeFromParent();
+        return;
+    }
+
+    if (!label) {
+        auto size = CCDirector::get()->getWinSize();
+        label = CCLabelBMFont::create("Rendering...", "bigFont.fnt");
+        label->setID("render-eta"_spr);
+        label->setScale(0.4f);
+        label->setPosition({ size.width / 2, size.height - 20.f });
+        scene->addChild(label, 1000);
+    }
+
+    float percent = pl->getCurrentPercent();
+    double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - r.iosStart).count();
+    if (percent < 2.f || elapsed < 2.0) return;
+
+    int left = static_cast<int>(elapsed * std::max(0.f, 100.f - percent) / percent);
+    label->setString(fmt::format("Rendering {:.0f}% - {}:{:02} left", percent, left / 60, left % 60).c_str());
+}
+#endif
+
 class $modify(CCScheduler) {
 
     void update(float dt) {
+#ifdef GEODE_IS_IOS
+        if (!Global::get().renderer.recording) updateRenderEta();
+#endif
         Renderer& r = Global::get().renderer;
         if (!r.recording) return CCScheduler::update(dt);
 
@@ -126,6 +196,21 @@ class $modify(CCScheduler) {
         float newDt = 1.f / Global::getTPS();
 
         auto startTime = std::chrono::high_resolution_clock::now();
+
+#ifdef GEODE_IS_IOS
+        updateRenderEta();
+        // Chạy nhiều tick nhất có thể trong mỗi khung màn hình
+        PlayLayer* pl = PlayLayer::get();
+        if (!pl || pl->m_isPaused) CCScheduler::update(dt);
+        else do {
+            CCScheduler::update(newDt);
+            pl = PlayLayer::get();
+        } while (r.recording && pl && !pl->m_isPaused
+            && std::chrono::high_resolution_clock::now() - startTime < 250ms);
+
+        r.changeRes(true);
+        return;
+#endif
         int mult = static_cast<int>((dt + leftOver) / newDt);
 
         for (int i = 0; i < mult; ++i) {
@@ -302,6 +387,21 @@ void Renderer::start() {
     currentFrame.resize(width * height * 3, 0);
 #endif
     renderedFrames.clear();
+#ifdef GEODE_IS_IOS
+    iosRepeat = 1;
+    iosLastTime = -1.0;
+    iosVideoTime = 0.0;
+    iosFrameCount = 0;
+    iosClicks.clear();
+    {
+        std::lock_guard guard(lock);
+        iosQueue.clear();
+        iosFree.clear();
+    }
+    iosCaptureTime = 0.0;
+    iosWaitTime = 0.0;
+    iosStart = std::chrono::steady_clock::now();
+#endif
     renderer.begin();
     changeRes(false);
 
@@ -350,7 +450,8 @@ void Renderer::start() {
 
             // Khi lỗi vẫn tiếp tục nhận (và bỏ) khung hình cho tới khi main thread dừng render,
             // nếu không captureFrame() sẽ chờ mãi.
-            while (recording || pause || recordingAudio || frameHasData) {
+            double encodeTime = 0.0;
+            while (true) {
                 if (!error.empty() && !stopQueued) {
                     stopQueued = true;
                     Loader::get()->queueInMainThread([] {
@@ -359,19 +460,26 @@ void Renderer::start() {
                     });
                 }
 
-                lock.lock();
-                if (frameHasData) {
-                    const std::vector<uint8_t> frame = currentFrame;
-                    frameHasData = false;
-                    lock.unlock();
-                    if (error.empty()) error = iosRecorder.writeFrame(frame);
+                std::unique_lock guard(lock);
+                iosSignal.wait_for(guard, std::chrono::milliseconds(5), [this] { return !iosQueue.empty(); });
+                if (iosQueue.empty()) {
+                    if (!(recording || pause || recordingAudio)) break;
+                    continue;
                 }
-                else {
-                    lock.unlock();
-                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
-                }
+                auto item = std::move(iosQueue.front());
+                iosQueue.pop_front();
+                guard.unlock();
+                iosSignal.notify_all();
+
+                auto t0 = std::chrono::steady_clock::now();
+                if (error.empty()) error = iosRecorder.writeFrame(item.first, item.second);
+                encodeTime += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+
+                guard.lock();
+                iosFree.push_back(std::move(item.first));
             }
 
+            auto finishStart = std::chrono::steady_clock::now();
             if (error.empty()) error = iosRecorder.finish();
 
             if (!error.empty()) {
@@ -385,13 +493,34 @@ void Renderer::start() {
                 return;
             }
 
-            log::info("Render saved: {}", path);
-            Loader::get()->queueInMainThread([path] {
-                FLAlertLayer::create(nullptr, "Render Saved", path.c_str(), "Ok", nullptr, 380.f)->show();
-                if (!Mod::get()->getSavedValue<bool>("render_hide_endscreen")) return;
-                if (PlayLayer* pl = PlayLayer::get())
-                    if (EndLevelLayer* layer = pl->getChildByType<EndLevelLayer>(0))
-                        layer->setVisible(true);
+            // Chỉ thêm tiếng click của replay, không có nhạc hay SFX
+            if (!iosClicks.empty()) {
+                std::string wav = path + ".clicks.m4a";
+                auto audioError = IOSRecorder::mixClicks(wav, iosClicks, static_cast<double>(iosFrameCount) / fps);
+                if (audioError.empty()) audioError = IOSRecorder::addSong(path, wav, 0.0, 1.f);
+                std::error_code ec;
+                std::filesystem::remove(wav, ec);
+                if (!audioError.empty()) {
+                    log::warn("iOS click audio: {}", audioError);
+                    Loader::get()->queueInMainThread([audioError] {
+                        FLAlertLayer::create("Saved Without Clicks", audioError.c_str(), "Ok")->show();
+                    });
+                }
+            }
+
+            auto now = std::chrono::steady_clock::now();
+            std::string report = fmt::format(
+                "Video {:.1f}s, total {:.1f}s\ncapture {:.1f}s, wait encoder {:.1f}s\nencode {:.1f}s, finish+audio {:.1f}s\n{}",
+                static_cast<double>(iosFrameCount) / fps,
+                std::chrono::duration<double>(now - iosStart).count(),
+                iosCaptureTime, iosWaitTime, encodeTime,
+                std::chrono::duration<double>(now - finishStart).count(), path);
+
+            log::info("Render saved: {}", report);
+            Loader::get()->queueInMainThread([report] {
+                PlayLayer* pl = PlayLayer::get();
+                if (pl && pl->m_hasCompletedLevel) pl->onQuit();
+                FLAlertLayer::create(nullptr, "Render Saved", report.c_str(), "Ok", nullptr, 380.f)->show();
             });
             return;
         }
@@ -741,6 +870,13 @@ void MyRenderTexture::capture(std::mutex& lock, std::vector<uint8_t>& data, vola
     CCDirector* director = CCDirector::sharedDirector();
     PlayLayer* pl = PlayLayer::get();
 
+#ifdef GEODE_IS_IOS
+    if (pl->m_debugDrawNode && pl->m_debugDrawNode->isVisible()) {
+        pl->m_debugDrawNode->clear();
+        pl->updateDebugDraw();
+    }
+#endif
+
     if (Global::get().renderer.usingApi) {
         glViewport(0, 0, width, height);
         glGetIntegerv(GL_FRAMEBUFFER_BINDING, &old_fbo);
@@ -749,14 +885,14 @@ void MyRenderTexture::capture(std::mutex& lock, std::vector<uint8_t>& data, vola
         pl->visit();
 
         glPixelStorei(GL_PACK_ALIGNMENT, 1);
-        lock.lock();
-        hasData = true;
 #ifdef GEODE_IS_IOS
         glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, data.data());
 #else
+        lock.lock();
+        hasData = true;
         glReadPixels(0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, data.data());
-#endif
         lock.unlock();
+#endif
 
         glBindFramebuffer(GL_FRAMEBUFFER, old_fbo);
         director->setViewport();
@@ -783,6 +919,32 @@ void MyRenderTexture::capture(std::mutex& lock, std::vector<uint8_t>& data, vola
 }
 
 void Renderer::captureFrame() {
+#ifdef GEODE_IS_IOS
+    using clock = std::chrono::steady_clock;
+    auto t0 = clock::now();
+    {
+        // Hàng đợi đầy thì chờ bộ mã hóa: không bỏ khung, bộ nhớ không tăng mãi
+        std::unique_lock guard(lock);
+        iosSignal.wait(guard, [this] { return iosQueue.size() < 3; });
+        if (!iosFree.empty()) {
+            currentFrame = std::move(iosFree.back());
+            iosFree.pop_back();
+        }
+    }
+    currentFrame.resize(width * height * 4);
+    auto t1 = clock::now();
+    renderer.capture(lock, currentFrame, frameHasData);
+    auto t2 = clock::now();
+    {
+        std::lock_guard guard(lock);
+        iosQueue.emplace_back(std::move(currentFrame), iosRepeat);
+        frameHasData = false;
+    }
+    iosSignal.notify_all();
+    iosWaitTime += std::chrono::duration<double>(t1 - t0).count();
+    iosCaptureTime += std::chrono::duration<double>(t2 - t1).count();
+    return;
+#endif
     while (frameHasData) {}
     renderer.capture(lock, currentFrame, frameHasData);
 }
@@ -802,7 +964,12 @@ void Renderer::handleRecording(PlayLayer* pl, int frame) {
 
         float dt = 1.f / static_cast<double>(fps);
         if (pl->m_hasCompletedLevel) {
+#ifdef GEODE_IS_IOS
+            timeAfter += 1.f / Global::getTPS();
+            stopAfter = std::min(stopAfter, 1.f);
+#else
             timeAfter += dt;
+#endif
             levelFinished = true;
         }
 
@@ -817,6 +984,22 @@ void Renderer::handleRecording(PlayLayer* pl, int frame) {
             if (fmod->getMusicTimeMS(0) - correctMusicTime >= 110)
                 fmod->setMusicTimeMS(correctMusicTime, true, 0);
 
+#ifdef GEODE_IS_IOS
+            {
+                double now = pl->m_gameState.m_levelTime;
+                double step = now - iosLastTime;
+                if (iosLastTime < 0.0 || step <= 0.0 || step > 1.0) step = 1.0 / fps;
+                iosLastTime = now;
+                iosVideoTime += step;
+
+                int64_t target = static_cast<int64_t>(iosVideoTime * fps + 0.5);
+                if (target <= iosFrameCount) return;
+
+                while (frameHasData) {}
+                iosRepeat = static_cast<int>(target - iosFrameCount);
+                iosFrameCount = target;
+            }
+#endif
             captureFrame();
         }
     }

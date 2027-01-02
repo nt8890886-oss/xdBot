@@ -25,6 +25,9 @@ public:
     // rgba: khung đọc từ glReadPixels (dòng dưới cùng nằm trước)
     // repeat: số khung video mà ảnh này chiếm, để thời lượng khớp thời gian trong game
     std::string writeFrame(std::vector<uint8_t> const& rgba, int repeat);
+    // Ghi một CVPixelBufferRef lấy từ IOSFrameGrabber, rồi giải phóng nó
+    std::string writeBuffer(void* pixelBuffer, int repeat);
+    static void releaseBuffer(void* pixelBuffer);
     // Ghép nhạc vào video đã ghi xong. offset: vị trí bắt đầu trong bài (giây)
     static std::string addSong(std::string const& video, std::string const& song, double offset, float volume);
     std::string finish();
@@ -33,6 +36,21 @@ public:
     double convertTime = 0.0; // lật ảnh, đổi màu
     double appendTime = 0.0;  // đưa khung vào AVAssetWriter
     void cancel();
+
+private:
+    struct Impl;
+    Impl* m_impl = nullptr;
+};
+
+// Cho GPU vẽ thẳng vào CVPixelBuffer (không dùng glReadPixels).
+// Chỉ gọi trên main thread, nơi có OpenGL context.
+class IOSFrameGrabber {
+public:
+    bool init(unsigned width, unsigned height);
+    bool begin();  // gắn framebuffer mới, sau đó vẽ game
+    void* end();   // trả về khung TRƯỚC đó đã vẽ xong (hoặc nullptr)
+    void* drain(); // lấy khung cuối cùng
+    void reset();
 
 private:
     struct Impl;

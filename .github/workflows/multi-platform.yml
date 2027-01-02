@@ -2,6 +2,7 @@ name: Build Android (xdBot)
 
 on:
   workflow_dispatch:
+  push:
 
 jobs:
   build:

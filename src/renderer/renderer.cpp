@@ -439,10 +439,14 @@ void Renderer::start() {
     iosClicks.clear();
     {
         std::lock_guard guard(lock);
+        for (auto& item : iosQueue) IOSRecorder::releaseBuffer(item.buffer);
         iosQueue.clear();
         iosFree.clear();
     }
     iosCaptureTime = 0.0;
+    iosGrabber.reset();
+    iosGrabberTried = iosZeroCopy = false;
+    iosReady = nullptr;
     iosWaitTime = 0.0;
     iosVisitTime = iosReadTime = iosLoopTime = 0.0;
     iosStart = std::chrono::steady_clock::now();
@@ -517,11 +521,15 @@ void Renderer::start() {
                 iosSignal.notify_all();
 
                 auto t0 = std::chrono::steady_clock::now();
-                if (error.empty()) error = iosRecorder.writeFrame(item.first, item.second);
+                if (item.buffer) {
+                    if (error.empty()) error = iosRecorder.writeBuffer(item.buffer, item.repeat);
+                    else IOSRecorder::releaseBuffer(item.buffer);
+                }
+                else if (error.empty()) error = iosRecorder.writeFrame(item.pixels, item.repeat);
                 encodeTime += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
 
                 guard.lock();
-                iosFree.push_back(std::move(item.first));
+                if (!item.pixels.empty()) iosFree.push_back(std::move(item.pixels));
             }
 
             auto finishStart = std::chrono::steady_clock::now();
@@ -804,6 +812,15 @@ void Renderer::start() {
 }
 
 void Renderer::stop(int frame) {
+#ifdef GEODE_IS_IOS
+    if (recording && iosZeroCopy) {
+        if (void* last = iosGrabber.drain()) {
+            std::lock_guard guard(lock);
+            iosQueue.push_back({ {}, last, iosPendingRepeat });
+        }
+        iosSignal.notify_all();
+    }
+#endif
     renderedFrames.clear();
     finishFrame = Global::getCurrentFrame();
     pause = true;
@@ -938,6 +955,32 @@ void MyRenderTexture::capture(std::mutex& lock, std::vector<uint8_t>& data, vola
 #ifdef GEODE_IS_IOS
         auto visitStart = std::chrono::steady_clock::now();
 #endif
+#ifdef GEODE_IS_IOS
+        {
+            auto& r = Global::get().renderer;
+            if (!r.iosGrabberTried) {
+                r.iosGrabberTried = true;
+                r.iosZeroCopy = r.iosGrabber.init(width, height);
+                if (!r.iosZeroCopy) log::warn("Zero-copy capture unavailable, using glReadPixels");
+                glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+            }
+            if (r.iosZeroCopy) {
+                auto t0 = std::chrono::steady_clock::now();
+                bool ok = r.iosGrabber.begin();
+                auto t1 = std::chrono::steady_clock::now();
+                if (ok) pl->visit();
+                auto t2 = std::chrono::steady_clock::now();
+                if (ok) r.iosReady = r.iosGrabber.end();
+                auto t3 = std::chrono::steady_clock::now();
+                r.iosVisitTime += std::chrono::duration<double>(t2 - t1).count();
+                r.iosReadTime += std::chrono::duration<double>((t1 - t0) + (t3 - t2)).count();
+
+                glBindFramebuffer(GL_FRAMEBUFFER, old_fbo);
+                director->setViewport();
+                return;
+            }
+        }
+#endif
         pl->visit();
 
         glPixelStorei(GL_PACK_ALIGNMENT, 1);
@@ -997,7 +1040,14 @@ void Renderer::captureFrame() {
     auto t2 = clock::now();
     {
         std::lock_guard guard(lock);
-        iosQueue.emplace_back(std::move(currentFrame), iosRepeat);
+        if (!iosZeroCopy)
+            iosQueue.push_back({ std::move(currentFrame), nullptr, iosRepeat });
+        else {
+            // Buffer trả về là của khung trước, đi với số lần lặp của khung trước
+            if (iosReady) iosQueue.push_back({ {}, iosReady, iosPendingRepeat });
+            iosReady = nullptr;
+            iosPendingRepeat = iosRepeat;
+        }
         frameHasData = false;
     }
     iosSignal.notify_all();

@@ -1,4 +1,3 @@
-
 #include "includes.hpp"
 #include "ui/record_layer.hpp"
 #include "ui/game_ui.hpp"
@@ -8,13 +7,13 @@
 #include "hacks/layout_mode.hpp"
 #include "hacks/show_trajectory.hpp"
 
-#ifndef GEODE_IS_IOS
+#if !defined(GEODE_IS_IOS) && !defined(GEODE_IS_ANDROID)
 #include <Geode/modify/CCKeyboardDispatcher.hpp>
 #endif
 #include <Geode/modify/CCTouchDispatcher.hpp>
 
 // iOS: dispatchKeyboardMSG bị inline nên không hook được
-#ifndef GEODE_IS_IOS
+#if !defined(GEODE_IS_IOS) && !defined(GEODE_IS_ANDROID)
 class $modify(CCKeyboardDispatcher) {
   $override
   bool dispatchKeyboardMSG(enumKeyCodes key, bool isKeyDown, bool isKeyRepeat, double timestamp) {

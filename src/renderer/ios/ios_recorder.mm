@@ -1,3 +1,9 @@
+#define GLES_SILENCE_DEPRECATION 1
+#define COREVIDEO_SILENCE_GL_DEPRECATION 1
+#import <OpenGLES/EAGL.h>
+#import <OpenGLES/ES2/gl.h>
+#import <OpenGLES/ES2/glext.h>
+#import <CoreVideo/CVOpenGLESTextureCache.h>
 #import <Accelerate/Accelerate.h>
 #import <AVFoundation/AVFoundation.h>
 #import <CoreMedia/CoreMedia.h>
@@ -68,6 +74,7 @@ std::string IOSRecorder::init(std::string const& path, unsigned width, unsigned 
 
         impl->input = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:settings];
         impl->input.expectsMediaDataInRealTime = NO;
+        impl->input.transform = CGAffineTransformMake(1, 0, 0, -1, 0, height);
 
         NSDictionary* attributes = @{
             (id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
@@ -124,10 +131,10 @@ std::string IOSRecorder::writeFrame(std::vector<uint8_t> const& rgba, int repeat
         auto dst = static_cast<uint8_t*>(CVPixelBufferGetBaseAddress(buffer));
         size_t dstStride = CVPixelBufferGetBytesPerRow(buffer);
 
-        // Lật dọc và đổi RGBA sang BGRA bằng Accelerate (SIMD)
+        // Đổi RGBA sang BGRA (hướng ảnh đã xử lý bằng transform)
         const uint8_t order[4] = { 2, 1, 0, 3 };
         for (unsigned y = 0; y < impl->height; ++y) {
-            vImage_Buffer in = { const_cast<uint8_t*>(rgba.data()) + (impl->height - 1 - y) * srcStride, 1, impl->width, srcStride };
+            vImage_Buffer in = { const_cast<uint8_t*>(rgba.data()) + y * srcStride, 1, impl->width, srcStride };
             vImage_Buffer out = { dst + y * dstStride, 1, impl->width, dstStride };
             vImagePermuteChannels_ARGB8888(&in, &out, order, kvImageDoNotTile);
         }
@@ -202,6 +209,7 @@ std::string IOSRecorder::addSong(std::string const& video, std::string const& so
 
         AVMutableComposition* mix = [AVMutableComposition composition];
         AVMutableCompositionTrack* outVideo = [mix addMutableTrackWithMediaType:AVMediaTypeVideo preferredTrackID:kCMPersistentTrackID_Invalid];
+        outVideo.preferredTransform = videoTrack.preferredTransform;
         AVMutableCompositionTrack* outAudio = [mix addMutableTrackWithMediaType:AVMediaTypeAudio preferredTrackID:kCMPersistentTrackID_Invalid];
 
         NSError* error = nil;
@@ -331,4 +339,160 @@ std::string IOSRecorder::mixClicks(std::string const& wav, std::vector<IOSClick>
         }
         return "";
     }
+}
+
+void IOSRecorder::releaseBuffer(void* pixelBuffer) {
+    if (pixelBuffer) CVPixelBufferRelease((CVPixelBufferRef)pixelBuffer);
+}
+
+std::string IOSRecorder::writeBuffer(void* pixelBuffer, int repeat) {
+    @autoreleasepool {
+        auto buffer = (CVPixelBufferRef)pixelBuffer;
+        auto impl = m_impl;
+        std::string message = impl ? "" : "Recorder is not initialized";
+
+        for (int n = 0; message.empty() && n < repeat; ++n) {
+            auto mark = std::chrono::steady_clock::now();
+            for (int i = 0; !impl->input.readyForMoreMediaData; ++i) {
+                if (impl->writer.status != AVAssetWriterStatusWriting || i > 10000) {
+                    message = describe(@"Video encoder stopped or timed out", impl->writer.error);
+                    break;
+                }
+                [NSThread sleepForTimeInterval:0.001];
+            }
+            waitTime += secondsSince(mark);
+            if (!message.empty()) break;
+
+            mark = std::chrono::steady_clock::now();
+            CMTime time = CMTimeMake(impl->frames, static_cast<int32_t>(impl->fps));
+            if (![impl->adaptor appendPixelBuffer:buffer withPresentationTime:time])
+                message = describe(@"Cannot append frame", impl->writer.error);
+            else
+                ++impl->frames;
+            appendTime += secondsSince(mark);
+        }
+
+        releaseBuffer(pixelBuffer);
+        return message;
+    }
+}
+
+struct IOSFrameGrabber::Impl {
+    struct Slot {
+        CVPixelBufferRef buffer = nullptr;
+        CVOpenGLESTextureRef texture = nullptr;
+        GLsync fence = nullptr;
+    };
+
+    CVOpenGLESTextureCacheRef cache = nullptr;
+    CVPixelBufferPoolRef pool = nullptr;
+    GLuint fbo = 0;
+    unsigned width = 0;
+    unsigned height = 0;
+    Slot current, pending;
+
+    // Chờ GPU vẽ xong rồi trả về buffer (người nhận phải release)
+    static void* finish(Slot& slot) {
+        if (!slot.buffer) return nullptr;
+        if (slot.fence) {
+            glClientWaitSyncAPPLE(slot.fence, GL_SYNC_FLUSH_COMMANDS_BIT_APPLE, 1000000000ull);
+            glDeleteSyncAPPLE(slot.fence);
+        }
+        if (slot.texture) CFRelease(slot.texture);
+        void* result = slot.buffer;
+        slot = Slot();
+        return result;
+    }
+};
+
+bool IOSFrameGrabber::init(unsigned width, unsigned height) {
+    @autoreleasepool {
+        this->reset();
+        EAGLContext* context = [EAGLContext currentContext];
+        if (!context) return false;
+
+        auto impl = new Impl();
+        m_impl = impl;
+        impl->width = width;
+        impl->height = height;
+
+        NSDictionary* attributes = @{
+            (id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
+            (id)kCVPixelBufferWidthKey: @(width),
+            (id)kCVPixelBufferHeightKey: @(height),
+            (id)kCVPixelBufferIOSurfacePropertiesKey: @{},
+            (id)kCVPixelBufferOpenGLESCompatibilityKey: @YES
+        };
+        if (CVOpenGLESTextureCacheCreate(kCFAllocatorDefault, nullptr, context, nullptr, &impl->cache) != kCVReturnSuccess
+            || CVPixelBufferPoolCreate(kCFAllocatorDefault, nullptr, (__bridge CFDictionaryRef)attributes, &impl->pool) != kCVReturnSuccess) {
+            this->reset();
+            return false;
+        }
+        glGenFramebuffers(1, &impl->fbo);
+
+        // Thử một khung để chắc máy hỗ trợ
+        GLint oldFbo = 0;
+        glGetIntegerv(GL_FRAMEBUFFER_BINDING, &oldFbo);
+        bool ok = this->begin();
+        glBindFramebuffer(GL_FRAMEBUFFER, oldFbo);
+        IOSRecorder::releaseBuffer(Impl::finish(impl->current));
+        if (!ok) this->reset();
+        return ok;
+    }
+}
+
+bool IOSFrameGrabber::begin() {
+    auto impl = m_impl;
+    if (!impl) return false;
+    auto& slot = impl->current;
+
+    CVOpenGLESTextureCacheFlush(impl->cache, 0);
+    if (CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, impl->pool, &slot.buffer) != kCVReturnSuccess)
+        return false;
+
+    // Cocos ghi nhớ texture đang gắn, nên phải trả lại như cũ
+    GLint oldTexture = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &oldTexture);
+    CVReturn result = CVOpenGLESTextureCacheCreateTextureFromImage(kCFAllocatorDefault, impl->cache,
+        slot.buffer, nullptr, GL_TEXTURE_2D, GL_RGBA, impl->width, impl->height,
+        GL_BGRA_EXT, GL_UNSIGNED_BYTE, 0, &slot.texture);
+
+    bool ok = false;
+    if (result == kCVReturnSuccess) {
+        GLuint name = CVOpenGLESTextureGetName(slot.texture);
+        glBindTexture(GL_TEXTURE_2D, name);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glBindFramebuffer(GL_FRAMEBUFFER, impl->fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, name, 0);
+        ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    }
+    glBindTexture(GL_TEXTURE_2D, oldTexture);
+    return ok;
+}
+
+void* IOSFrameGrabber::end() {
+    auto impl = m_impl;
+    if (!impl) return nullptr;
+    impl->current.fence = glFenceSyncAPPLE(GL_SYNC_GPU_COMMANDS_COMPLETE_APPLE, 0);
+    glFlush();
+    void* ready = Impl::finish(impl->pending);
+    impl->pending = impl->current;
+    impl->current = Impl::Slot();
+    return ready;
+}
+
+void* IOSFrameGrabber::drain() {
+    return m_impl ? Impl::finish(m_impl->pending) : nullptr;
+}
+
+void IOSFrameGrabber::reset() {
+    if (!m_impl) return;
+    IOSRecorder::releaseBuffer(Impl::finish(m_impl->current));
+    IOSRecorder::releaseBuffer(Impl::finish(m_impl->pending));
+    if (m_impl->fbo) glDeleteFramebuffers(1, &m_impl->fbo);
+    if (m_impl->cache) CFRelease(m_impl->cache);
+    if (m_impl->pool) CVPixelBufferPoolRelease(m_impl->pool);
+    delete m_impl;
+    m_impl = nullptr;
 }

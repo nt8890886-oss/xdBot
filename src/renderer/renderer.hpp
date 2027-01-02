@@ -63,7 +63,17 @@ public:
     double iosVideoTime = 0.0;
     int64_t iosFrameCount = 0;
     std::vector<IOSClick> iosClicks;
-    std::deque<std::pair<std::vector<uint8_t>, int>> iosQueue;
+    struct IOSItem {
+        std::vector<uint8_t> pixels; // đường cũ (glReadPixels)
+        void* buffer = nullptr;      // CVPixelBufferRef, không sao chép
+        int repeat = 1;
+    };
+    std::deque<IOSItem> iosQueue;
+    IOSFrameGrabber iosGrabber;
+    bool iosGrabberTried = false;
+    bool iosZeroCopy = false;
+    void* iosReady = nullptr;
+    int iosPendingRepeat = 1;
     std::vector<std::vector<uint8_t>> iosFree;
     std::condition_variable iosSignal;
     double iosCaptureTime = 0.0;
